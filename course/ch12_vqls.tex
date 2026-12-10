@@ -9,46 +9,237 @@
 \lecture{Applications: Variational Solvers for Systems of Linear Equations}{Lect12}
 \chapter{Applications: Variational Solvers for Systems of Linear Equations}\label{C.VQLS}
 
-\ona{This \chap{} applies the variational template to a problem outside combinatorial optimization: solving $Ax = b$. It follows the variational quantum linear solver (VQLS) of \citet{bravoprieto2023vqls}. We prove that its two costs certify the same solutions, that the cost bounds the error within a factor of the condition number in either direction, and how the Hadamard test evaluates it; we run it on an Ising-inspired worked example, measure the barren plateau of the global cost against the local one, and compare it with conjugate gradients, in the spirit of \Chap~\chref{C.EQA}. The numbers of this \chap{} are computed by \texttt{code/ch12\_figures.py}.}
+% The problem (Section 1) and the variational solver (Sections 2-5, data of code/ch12_figures.py); then, following Section IV
+% of the survey of Morales et al., the adiabatic solvers, the discrete adiabatic method and kernel reflection (Sections 6-8),
+% their comparison (Section 9, data of code/ch12_adiabatic.py), and the remarks of its Section VI on optimal scaling and
+% constant factors (Section 10).
 
-\section{The problem and its fault-tolerant solution}
+\ona{This \chap{} applies the variational template to a problem outside combinatorial optimization: solving a system of linear equations $Ax = b$. We first recall what the classical algorithms cost, and then state, one step at a time, what a quantum computer can be asked to produce, what it costs to load the data, and with what access to $A$ and $b$. We then present the variational quantum linear solver (VQLS) of \citet{bravoprieto2023vqls}: we prove that its two costs vanish at the same states, that the cost bounds the error within a factor of the condition number in either direction, and how the Hadamard test evaluates it, and we measure the barren plateau of the global cost against the local one. A variational solver must be measured against the algorithms that come with guarantees, and the second half of the \chap{} presents them, following the survey of \citet{morales2026quantum}: the adiabatic solvers of \citet{subasi2019quantum} and \citet{an2022quantum}, of which QAOA is a variational discretisation; the discrete adiabatic method of \citet{costa2022optimal}, which attains the optimal scaling; and the kernel reflection of \citet{dalzell2024shortcut}, which attains it with a much shorter analysis. We compare all of them on one family of examples, and close with what is known about lower bounds and constant factors. The numbers of Sections~\ref{sec:ch12:vqls}--\ref{sec:ch12:plateau} are computed by \texttt{code/ch12\_figures.py}, and those of Sections~\ref{sec:ch12:adiabatic}--\ref{sec:ch12:compare} by \texttt{code/ch12\_adiabatic.py}.}
 
-\begin{frame}\ft{Quantum linear systems}
-\ona{Given $A \in \C^{N\times N}$, $N = 2^n$, and $b \in \C^N$, the \emph{quantum linear systems problem} asks for the normalised state}
-\begin{equation}
-    \ket{x} \propto A^{-1}\ket{b},
+\section{Linear systems on a quantum computer}\label{sec:ch12:qlsp}
+
+\begin{frame}\ft{Linear systems and the condition number}
+\onp{\footnotesize}
+\ona{Let $A\in\C^{N\times N}$ be invertible, let $b\in\C^N$ be nonzero, and let $x = A^{-1}b$. We write $\|\cdot\|$ for the Euclidean norm of vectors and for the spectral norm of matrices, which is the largest singular value. The \emph{condition number} of $A$ is}
+\begin{equation}\label{eq:ch12:kappa}
+    \kappa = \|A\|\,\|A^{-1}\| = \sigma_{\max}(A)/\sigma_{\min}(A)\ \ge\ 1,
 \end{equation}
-\ona{not the vector $x$ itself: reading out all $N$ amplitudes would cost $\Omega(N)$. The output is useful for computing expectations $\braket{x|M|x}$, overlaps, or sampling from $|x_i|^2$.}
-\begin{itemize}\setlength\itemsep{0.2em}
-    \item The HHL algorithm \citep{harrow2009quantum} prepares $\ket x$ in time $\mathrm{poly}(\log N,\kappa,1/\epsilon)$ for sparse $A$ with condition number $\kappa$, given oracles for $A$ and a state-preparation routine for $\ket b$; improvements bring the $\kappa$ and $\epsilon$ dependence to near-optimal \citep{childs2017quantum}.
-    \item Caveats: the oracles, the state preparation, the read-out, and the $\kappa$ dependence each can erase the exponential advantage; the algorithm needs fault tolerance.
-\end{itemize}
-\ona{VQLS is the near-term, heuristic alternative: a variational ansatz for $\ket x$ and a cost that vanishes exactly at the solution.}
+\ona{the ratio of the largest to the least singular value. It measures how far the solution can move when the data move.}
+\begin{lem}\label{lem:ch12:pert}
+If $Ax = b$ and $A(x+\delta x) = b+\delta b$, then $\|\delta x\|/\|x\|\le\kappa\,\|\delta b\|/\|b\|$, and equality holds for some $b$ and $\delta b$.
+\end{lem}
+\ona{\emph{Proof.} Subtracting the two equations, $A\,\delta x = \delta b$, so that $\|\delta x\| = \|A^{-1}\delta b\|\le\|A^{-1}\|\,\|\delta b\|$; and $\|b\| = \|Ax\|\le\|A\|\,\|x\|$. Multiplying the two inequalities gives $\|\delta x\|\,\|b\|\le\kappa\,\|\delta b\|\,\|x\|$. Both are equalities if $x$ is a right singular vector of $A$ for $\sigma_{\max}$ and $\delta b$ a left singular vector for $\sigma_{\min}$. \qed}
+
+\ona{Scaling $A$ or $b$ by a positive constant does not change the direction of $x$, and we assume from now on that $\|A\| = 1$ and $\|b\| = 1$. Then the singular values of $A$ lie in $[1/\kappa,1]$, and $1\le\|x\|\le\kappa$, since $\|A^{-1}b\|$ lies between the least and the largest singular value of $A^{-1}$, which are $1$ and $\kappa$. To keep the exposition simple, we also assume that $A$ is Hermitian and positive definite, so that its eigenvalues lie in $[1/\kappa,1]$. This loses little. For a general invertible $A$, the Hermitian matrix $\begin{pmatrix}0&A\\A^\dagger&0\end{pmatrix}$ of order $2N$ has the eigenvalues $\pm\sigma_j(A)$, hence the same condition number, and the system with this matrix and the right-hand side $(b,0)$ has the solution $(0,x)$. It is not positive definite, and the solvers below treat such matrices with one more qubit \citep{subasi2019quantum,an2022quantum}.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item A relative error in $b$ can be amplified up to $\kappa$ times in $x$, and no more.
+    \item We normalise $\|A\| = \|b\| = 1$; then $\sigma_j(A)\in[1/\kappa,1]$ and $1\le\|x\|\le\kappa$.
+    \item We assume $A$ Hermitian and positive definite; a general $A$ is embedded in $\begin{pmatrix}0&A\\A^\dagger&0\end{pmatrix}$.
+\end{itemize}}
 \end{frame}
 
-\section{The variational quantum linear solver}
-
-\begin{frame}\ft{Cost functions}
+\begin{frame}\ft{Classical algorithms}
 \onp{\footnotesize}
-\ona{Assume $A = \sum_{l=1}^{L} c_lA_l$ with real $c_l$ and Hermitian unitaries $A_l$, such as Pauli strings, and $\ket b = U_b\ket 0$. For a trial state $\ket{\psi(\boldsymbol\theta)} = V(\boldsymbol\theta)\ket0$, let $\ket\phi = A\ket{\psi}$. The \emph{global} cost is the infidelity of $\ket\phi$ with $\ket b$,}
+\ona{A classical computer computes all $N$ entries of $x$. Gaussian elimination, or the Cholesky factorisation when $A$ is positive definite, takes $\mathcal O(N^3)$ arithmetic operations and stores $N^2$ numbers, whatever the condition number. Fast matrix multiplication reduces the time to $\mathcal O(N^\omega)$, where the exponent $\omega$ of matrix multiplication is known to be less than $2.372$ \citep{alman2025more}. Most large systems are sparse, with at most $s$ nonzero entries in each row of $A$, and are solved by iterative methods, which use $A$ only through products $v\mapsto Av$ of $\mathcal O(sN)$ operations each. Conjugate gradients \citep{hestenes1952methods} need $\mathcal O(\sqrt\kappa\log(1/\epsilon))$ products for a positive definite $A$ and the relative error $\epsilon$, and, applied to the normal equations $A^\dagger Ax = A^\dagger b$, whose condition number is $\kappa^2$, $\mathcal O(\kappa\log(1/\epsilon))$ products for a general $A$; Section~\ref{sec:ch12:compare} gives the constants. Each of these algorithms writes $x$ down, and so takes at least $N$ steps: for $N = 2^{50}$, $x$ alone fills $9.0\cdot10^{15}$ bytes in double precision.}
+
+\ona{A quantum algorithm is given different input and produces different output, and the comparison needs care. Suppose that a classical algorithm may sample from the data as a quantum computer can measure them: draw an index $j$ with the probability $|b_j|^2/\|b\|^2$, and similarly for the rows and entries of $A$. Randomised algorithms then return, in time independent of $N$, a description of an approximation of $x$ from which entries can be sampled and queried; that of \citet{shao2022faster}, a randomised Kaczmarz method, takes $\tilde{\mathcal O}(\kappa_F^4\kappa^2/\epsilon^2)$ operations, where $\kappa_F = \|A\|_F\|A^+\|$, with the Frobenius norm $\|A\|_F$ and the pseudoinverse $A^+$. For an invertible $A$ of order $N$, $\|A\|_F^2 = \sum_j\sigma_j^2\ge N\sigma_{\min}^2$ gives $\kappa_F\ge\sqrt N$, so that such \emph{quantum-inspired} algorithms pay off only for matrices close to low rank; for those, they show that a quantum algorithm with the same access to the data has at most a polynomial advantage. For sparse invertible matrices, given by a short formula for their entries, with $\kappa$ polylogarithmic in $N$, estimating $\braket{x|M|x}$ is $\mathbf{BQP}$-complete \citep{harrow2009quantum}, and no classical algorithm polylogarithmic in $N$ is expected.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item Dense $A$: Gaussian elimination in $\mathcal O(N^3)$ operations; $\mathcal O(N^\omega)$, $\omega<2.372$, by fast matrix multiplication.
+    \item Sparse $A$, $s$ nonzero entries per row: conjugate gradients, $\mathcal O(sN\sqrt\kappa\log(1/\epsilon))$ for positive definite $A$, $\mathcal O(sN\kappa\log(1/\epsilon))$ in general.
+    \item All of them write $x$ down: at least $N$ steps; $9.0\cdot10^{15}$ bytes for $N = 2^{50}$.
+    \item Sampling from the data as a quantum computer does: quantum-inspired algorithms, $\tilde{\mathcal O}(\kappa_F^4\kappa^2/\epsilon^2)$ with $\kappa_F = \|A\|_F\|A^+\|\ge\sqrt N$ for an invertible $A$; they pay off near low rank.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Amplitude encoding}
+\onp{\footnotesize}
+\ona{A register of $n$ qubits holds a unit vector of $\C^N$, $N = 2^n$, written in the computational basis, whose states are $\ket0$, \dots, $\ket{N-1}$. A nonzero vector $u\in\C^N$ is \emph{amplitude encoded} by the state}
+\begin{equation}\label{eq:ch12:amp}
+    \ket u = \frac1{\|u\|}\sum_{j=0}^{N-1}u_j\ket j .
+\end{equation}
+\ona{For instance, $u = (3,4)$ is encoded on one qubit by $(3\ket0+4\ket1)/5$. The encoding loses two things. The first is the norm $\|u\|$, which must be estimated separately when it is needed; for the solution $x$, the norm lies in $[1,\kappa]$ and is unknown. The second is direct access to the entries. A measurement in the computational basis returns $j$ with the probability $|u_j|^2/\|u\|^2$, in the example $16/25$ for $j = 1$, and estimating all $N$ entries to a fixed precision takes $\Omega(N)$ copies of the state. What a quantum algorithm can extract efficiently are a few numbers: expectations $\braket{u|M|u}$ of observables, overlaps $|\braket{v|u}|^2$ with other prepared states, and samples from the distribution $(|u_j|^2/\|u\|^2)_j$.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $u = (3,4)$ becomes $(3\ket0+4\ket1)/5$; a measurement returns $1$ with probability $16/25$.
+    \item Lost: the norm $\|u\|$, and the entries, which take $\Omega(N)$ copies to estimate.
+    \item Available: expectations $\braket{u|M|u}$, overlaps $|\braket{v|u}|^2$, and samples of $j$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Loading the state}
+\onp{\footnotesize}
+\ona{Amplitude encoding moves the cost from the output to the input. A quantum algorithm needs a circuit $U_b$ with $U_b\ket{0^n} = \ket b$, and it uses $U_b$ for every copy of $\ket x$ it produces, in general many times (Section~\ref{sec:ch12:optimal}). For a general $b$, this circuit is large. Uniformly controlled rotations, whose angles split the squared norm of $b$ between the two halves of the indices, then between the quarters, and so on, transform any state of $n$ qubits into any other with $2^{n+2}-4n-4$ CNOT gates \citep{mottonen2005transformation}, and this is optimal up to a constant factor \citep{shende2006synthesis}: almost every state needs $\Omega(N)$ two-qubit gates (Exercise~\ref{exe:ch12:loading}). Ancillas trade width for depth: with $m$ of them, the depth can be reduced to $\tilde{\mathcal O}(2^n/(m+n)+n)$, which is optimal \citep{sun2023asymptotically}. A quantum random access memory \citep{GLM08a} would read $b$ from $N$ classical memory cells in time $\mathcal O(\log N)$ per query, with hardware of size $\mathcal O(N)$. \citet{JR23} argue that, if this hardware needs active error correction, it could run a parallel classical algorithm just as fast, which removes most of the asymptotic advantage for linear algebra, and that no passive design is yet credible.}
+
+\ona{If $U_b$ costs of the order of $N$ gates, every copy of $\ket x$ costs as much as a product with $A$ in conjugate gradients, and the exponential advantage disappears. Loading is cheap when $b$ has structure: the product state $\ket+^{\otimes n} = H^{\otimes n}\ket{0^n}$ of the worked example below takes $n$ gates. The variational solver, like the algorithms with guarantees, assumes a short circuit $U_b$, and this assumption restricts it to such right-hand sides.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $U_b\ket{0^n} = \ket b$ is used for every copy of $\ket x$, in general many times.
+    \item A general state: $2^{n+2}-4n-4$ CNOT gates suffice, and $\Omega(N)$ two-qubit gates are necessary; ancillas trade width for depth.
+    \item Quantum memory: depth $\mathcal O(\log N)$ per query, but hardware of size $\mathcal O(N)$, and no credible design yet \citep{JR23}.
+    \item Cheap only with structure, e.g.\ $\ket+^{\otimes n} = H^{\otimes n}\ket{0^n}$, $n$ gates.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Access to the data}
+\onp{\footnotesize}
+\ona{An algorithm needs $A$ and $b$ in a form that a circuit can use. The right-hand side is given by a unitary $U_b$ with $U_b\ket{0^n} = \ket b$. The matrix is given in the following form.}
+\begin{defn}\label{defn:ch12:block}
+Let $\alpha\ge\|A\|$. A unitary $U_A$ on $a+n$ qubits is an \emph{$(\alpha,a)$-block encoding} of $A$ if
+\begin{equation}\label{eq:ch12:block}
+    A = \alpha\,\big(\bra{0^a}\otimes\one\big)\,U_A\,\big(\ket{0^a}\otimes\one\big),
+\end{equation}
+that is, if $A/\alpha$ is the upper left block of $U_A$ when the $a$ ancilla qubits are written first.
+\end{defn}
+\ona{Applying $U_A$ to $\ket{0^a}\ket\psi$ and finding the ancillas in $\ket{0^a}$ applies $A/\alpha$ to $\ket\psi$; this outcome has the probability $\|A\psi\|^2/\alpha^2$. If $A = \sum_{l=1}^Lc_lA_l$ with $c_l>0$ and unitaries $A_l$, a \emph{linear combination of unitaries} gives a block encoding with $\alpha = \sum_lc_l$ and $a = \lceil\log_2L\rceil$. Let $\mathrm{PREP}\ket{0^a} = \sum_l\sqrt{c_l/\alpha}\,\ket l$ and $\mathrm{SEL} = \sum_l\ket l\!\bra l\otimes A_l$; the upper left block of $\mathrm{PREP}^\dagger\,\mathrm{SEL}\,\mathrm{PREP}$ is then $\sum_l\sqrt{c_l/\alpha}\sqrt{c_l/\alpha}\,A_l = A/\alpha$. Negative coefficients are absorbed into the signs of the $A_l$. The cost of an algorithm is counted in \emph{queries}: the uses of $U_A$, of its inverse, and of their controlled versions. As \citet{costa2022optimal} and \citet{dalzell2024shortcut}, we take $\alpha = 1$; a larger $\alpha$ shrinks the least singular value of $A/\alpha$ to $1/(\alpha\kappa)$, and the algorithms below then pay $\alpha\kappa$ in place of $\kappa$.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $U_A\ket{0^a}\ket\psi = \ket{0^a}\otimes A\ket\psi/\alpha+\ket\perp$: the ancillas in $\ket{0^a}$ herald $A/\alpha$.
+    \item From $A = \sum_lc_lA_l$: the block encoding $\mathrm{PREP}^\dagger\,\mathrm{SEL}\,\mathrm{PREP}$, with $\alpha = \sum_lc_l$.
+    \item The cost is counted in \emph{queries}: the uses of $U_A$, $U_A^\dagger$, and their controlled versions.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The quantum linear systems problem}
+\onp{\footnotesize}
+\begin{defn}\label{defn:ch12:qlsp}
+Given a block encoding of $A$ with $\|A\| = 1$ and $\|A^{-1}\| = \kappa$, a unitary $U_b$, and $\epsilon\in(0,1)$, the \emph{quantum linear systems problem} asks to prepare a state $\rho$ with $D(\rho,x) = \frac12\big\|\rho-\ket x\!\bra x\big\|_1\le\epsilon$, where $\ket x = A^{-1}\ket b/\|A^{-1}\ket b\|$.
+\end{defn}
+\ona{Here $\|\cdot\|_1$ is the sum of the absolute values of the eigenvalues, and $D$ is the \emph{trace distance}. Every expectation $\braket{x|M|x}$ with $\|M\|\le1$ is reproduced by $\rho$ within $2D$, since $|\mathrm{Tr}\,M(\rho-\sigma)|\le\|M\|\,\|\rho-\sigma\|_1$. For a pure state, $D(\psi,x) = \sqrt{1-|\braket{x|\psi}|^2}$. An algorithm that makes random choices outputs a mixture, and is judged by the trace distance of the mixture. If $\rho = F\ket x\!\bra x+(1-F)\sigma$, with $\sigma$ supported on the orthogonal complement of $\ket x$, then $D(\rho,x) = 1-F$, whereas a pure state with the fidelity $F$ has $D = \sqrt{1-F}$.}
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item The algorithm of \citet{harrow2009quantum} (HHL) applies $A^{-1}$ by phase estimation and makes $\mathcal O(\kappa^2/\epsilon)$ queries. The best algorithms known make $\mathcal O(\kappa\log(1/\epsilon))$, which is optimal\ona{ (Section~\ref{sec:ch12:optimal})}.
+    \item \citet{Aar15} lists the caveats: preparing $\ket b$, accessing $A$, the dependence on $\kappa$, and the read-out of \eqref{eq:ch12:amp} can each erase the advantage.
+\end{itemize}
+\ona{The algorithms with guarantees need fault-tolerant hardware. The variational solver, to which we turn now, is the near-term, heuristic alternative.}
+\end{frame}
+
+\section{The variational quantum linear solver}\label{sec:ch12:vqls}
+
+\begin{frame}\ft{The global cost}
+\onp{\footnotesize}
+\ona{The variational quantum linear solver (VQLS) of \citet{bravoprieto2023vqls} assumes that $A = \sum_{l=1}^{L}c_lA_l$ with real $c_l$ and Hermitian unitaries $A_l$, such as Pauli strings, and that $\ket b = U_b\ket{0^n}$. As in \Chap~\chref{C.VQE}, a parametrised circuit $V(\boldsymbol\theta)$ prepares a trial state $\ket{\psi(\boldsymbol\theta)} = V(\boldsymbol\theta)\ket{0^n}$. The solver compares the vector $\ket\phi = A\ket\psi$, which is not normalised, with $\ket b$: if $\ket\psi$ is the solution, $\ket\phi$ is a multiple of $\ket b$. The \emph{global} cost is the infidelity of the normalised $\ket\phi$ with $\ket b$,}
 \begin{equation}\label{eq:ch12:global}
-    C_G(\boldsymbol\theta) = 1 - \frac{|\braket{b|\phi}|^2}{\braket{\phi|\phi}} = \frac{\braket{\phi|(\one - \ket b\!\bra b)|\phi}}{\braket{\phi|\phi}},
+    C_G(\boldsymbol\theta) = 1 - \frac{|\braket{b|\phi}|^2}{\braket{\phi|\phi}} = \frac{\braket{\phi|(\one - \ket b\!\bra b)|\phi}}{\braket{\phi|\phi}}.
 \end{equation}
-\ona{which is zero if and only if $A\ket\psi \propto \ket b$. Global costs suffer from barren plateaus (\Chap~\chref{C.VQE}), and \citet{bravoprieto2023vqls} introduce the \emph{local} cost}
+\begin{lem}\label{lem:ch12:zero}
+$0\le C_G\le1$, and $C_G(\boldsymbol\theta) = 0$ if and only if $\ket{\psi(\boldsymbol\theta)} = e^{i\varphi}\ket x$ for a phase $\varphi$.
+\end{lem}
+\ona{\emph{Proof.} The vector $\ket\phi$ is nonzero, as $A$ is invertible. By the Cauchy--Schwarz inequality, $|\braket{b|\phi}|^2\le\braket{b|b}\braket{\phi|\phi} = \braket{\phi|\phi}$, with equality if and only if $\ket\phi = c\ket b$ for some $c\ne0$, that is, $\ket\psi = cA^{-1}\ket b = c\,\|A^{-1}b\|\,\ket x$. Since $\ket\psi$ is a unit vector, $|c|\,\|A^{-1}b\| = 1$. \qed}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $C_G$ is the infidelity of $A\ket\psi/\|A\psi\|$ with $\ket b$.
+    \item It vanishes exactly at the solution, up to a phase.
+    \item Its numerator is the expectation of $\one-\ket b\!\bra b$ in the state $A\ket\psi$.
+\end{itemize}}
+\end{frame}
+
+% the global cost in a plane (coordinates by code/ch12_figures.py): a real system of two equations with kappa = 4, the
+% unit circle of states, the ellipse of their images, the line of |b>, the solution, a trial state, and C_G drawn outwards
+\mode<all>{\gdef\globalfig{%
+  \tikzset{cghalo/.style={fill=red!10,draw=red!50!black,thin,even odd rule}}%
+  \input{figures/ch12/vqls_global.tex}%
+  \draw[gray!70] (0,0) circle (1);
+  \draw[gray!60,densely dotted,rotate=\cgUone] (-1.2,0) -- (1.2,0) (0,-1.2) -- (0,1.2);
+  \draw[blue!70!black,thick,rotate=\cgUone] (0,0) ellipse (1 and \cgKinv);
+  \draw[black!70,densely dashed,rotate=\cgAb] (-1.5,0) -- (1.5,0);
+  \draw[->,thick] (0,0) -- (cg-b);
+  \node[font=\scriptsize] at ({\cgAb+7}:1.13) {$\ket b$};
+  \draw[->,thick,green!50!black] (0,0) -- (cg-x);
+  \node[font=\scriptsize,green!40!black] at (\cgAx:1.12) {$\ket x$};
+  \draw[->,green!50!black,semithick,shorten >=1.5pt] (cg-x) to[bend right=35] node[pos=0.45,left,font=\scriptsize] {$A$} (cg-Ax);
+  \fill[green!50!black] (cg-Ax) circle (0.03);
+  \draw[->,thick,red!75!black] (0,0) -- (cg-psi);
+  \node[font=\scriptsize,red!75!black] at (\cgApsi:1.22) {$\ket\psi$};
+  \draw[->,thick,red!75!black] (0,0) -- (cg-phi);
+  \node[font=\scriptsize,anchor=north west,red!75!black,inner sep=1pt] at ([yshift=-1pt]cg-phi) {$A\ket\psi$};
+  \draw[red!75!black,semithick] (cg-phi) -- (cg-foot);
+  \draw[red!75!black,very thin] (cg-ra1) -- (cg-ra2) -- (cg-ra3);
+  \draw[black!80] (\cgAphi:0.4) arc[start angle=\cgAphi,end angle=\cgAb,radius=0.4];
+  \node[font=\scriptsize] at ({(\cgAphi+\cgAb)/2}:0.5) {$\vartheta$};
+  \fill[orange!85!black] (cg-y) circle (0.035) (cg-my) circle (0.035);
+  \fill[green!50!black] (cg-x) circle (0.03) (cg-mx) circle (0.03);
+  \ona{\node[note,anchor=west] (g1) at (1.34,1.15) {the solution $\ket x$, at $93.4^\circ$ (green): its\\image $A\ket x = \ket b/2.683$ lies on the\\line of $\ket b$ (dashed), and $C_G = 0$};
+  \draw[notearrow] (g1.west) to[bend right=15] (cg-Ax);
+  \node[note,anchor=west] (g2) at (1.34,0.45) {a trial state $\ket\psi$ (red), with $D = 0.766$;\\its image $A\ket\psi$ has the length $0.923$\\and the angle $\vartheta = 33.8^\circ$ to $\ket b$};
+  \draw[notearrow] (g2.west) to[bend left=10] (cg-phi);
+  \node[note,anchor=west] (g3) at (1.34,-0.35) {the numerator of $C_G$: the squared\\distance $0.514^2$ of $A\ket\psi$ from the line\\of $\ket b$; divided by $\|A\psi\|^2 = 0.923^2$,\\it is $C_G = \sin^2\vartheta = 0.310$};
+  \draw[notearrow] (g3.west) to[bend left=20] ($(cg-phi)!0.5!(cg-foot)$);
+  \node[note,anchor=east] (g4) at (-1.34,1.05) {$C_G$ drawn outwards from the circle\\(shaded): $0$ at $\pm\ket x$, and $1$ where\\$A\ket\psi\perp\ket b$ (orange), $28.4^\circ$ from $\ket x$\\on one side and $151.6^\circ$ on the other};
+  \draw[notearrow] (g4.east) to[bend left=15] (cg-yh);
+  \draw[notearrow] (g4.east) to[bend right=10] (cg-y);
+  \node[note,anchor=east] (g5) at (-1.34,-0.5) {the states: the unit circle (grey); their\\images: an ellipse with the semi-axes $1$\\and $1/\kappa = \frac14$ along the eigenvectors\\of $A$ (blue, dotted)};
+  \draw[notearrow] (g5.east) to[bend left=10] (200:1);
+  \draw[notearrow] (g5.east) to[bend right=10] ($(\cgUone:-1)$);}}}
+\begin{frame}\ft{The global cost in a plane}
+\ona{Figure~\ref{fig:ch12:global} draws the global cost for a real system of two equations with $\kappa = 4$. The states are the unit vectors of the plane, up to sign, and $A$ maps them onto an ellipse, with the semi-axes $1$ and $1/\kappa$ along its eigenvectors. Scaling $\ket\phi$ does not change $C_G$, which depends only on the direction of $\ket\phi$: if $\vartheta$ is the angle between $\ket\phi$ and $\ket b$, the numerator of \eqref{eq:ch12:global} is the squared distance $\|\phi\|^2\sin^2\vartheta$ of $\ket\phi$ from the line of $\ket b$, and $C_G = \sin^2\vartheta$. The solution is the state whose image lies on that line. Drawn around the circle, $C_G$ is not a function of the angle between $\ket\psi$ and $\ket x$. Near the eigenvector of $1/\kappa$, the direction of $A\ket\psi$ turns $\kappa$ times as fast as $\ket\psi$, and near the eigenvector of $1$, $\kappa$ times as slowly. Since $\ket x$ lies near the former, $C_G$ reaches $1$ within $28.4^\circ$ of $\ket x$ on one side, and only after $151.6^\circ$ on the other.}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}[x=2.1cm,y=2.1cm]\globalfig\end{tikzpicture}
+\caption{The global cost \eqref{eq:ch12:global} of a real system of two equations with $\kappa = 4$: the unit circle of states (grey), the ellipse of their images under $A$ (blue), the line of $\ket b$ (dashed), the solution $\ket x$ and $A\ket x$ (green), a trial state $\ket\psi$, its image and the distance of the image from the line of $\ket b$ (red), and $C_G$ drawn outwards from the circle (shaded).}\label{fig:ch12:global}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}[x=1.65cm,y=1.65cm]\globalfig\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item Two equations, $\kappa = 4$: the states form the circle, their images $A\ket\psi$ an ellipse (blue).
+    \item $C_G = \sin^2\vartheta$, the angle between $A\ket\psi$ and $\ket b$: $0.310$ for $\ket\psi$ (red).
+    \item $0$ at $\pm\ket x$, whose image lies on the line of $\ket b$ (green); $1$ where $A\ket\psi\perp\ket b$ (orange), $28.4^\circ$ from $\ket x$ on one side, $151.6^\circ$ on the other (shaded).
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\begin{frame}\ft{The local cost}
+\onp{\footnotesize}
+\ona{The global cost compares all $n$ qubits at once, and Section~\ref{sec:ch12:plateau} shows that its derivatives vanish exponentially in $n$ for random circuits. \citet{bravoprieto2023vqls} therefore also use a \emph{local} cost. Let $P_j = \ket0\!\bra0_j\otimes\one_{\bar j}$ be the projector onto the states in which qubit $j$ reads $0$, and}
 \begin{equation}\label{eq:ch12:local}
-    C_L(\boldsymbol\theta) = \frac{\braket{\phi|H_L|\phi}}{\braket{\phi|\phi}},\qquad H_L = U_b\Big(\one - \frac1n\sum_{j=1}^n\ket0\!\bra0_j\otimes\one_{\bar j}\Big)U_b^\dagger,
+    C_L(\boldsymbol\theta) = \frac{\braket{\phi|H_L|\phi}}{\braket{\phi|\phi}},\qquad H_L = U_b\Big(\one - \frac1n\sum_{j=1}^nP_j\Big)U_b^\dagger.
 \end{equation}
-\ona{whose evaluation, after undoing $U_b$, needs only the probability that each qubit reads $0$.}
+\ona{In terms of the state $\ket\chi = U_b^\dagger\ket\phi/\|\phi\|$, obtained by undoing $U_b$, the global cost is the probability that the $n$ qubits do not all read $0$, and the local cost is the average over $j$ of the probability that qubit $j$ does not read $0$; the latter needs only one qubit at a time. For $n = 1$ the two costs coincide.}
 \begin{propn}\label{propn:ch12:costs}
 $0\le C_L\le C_G\le nC_L$. In particular, $C_L$ and $C_G$ vanish at the same states, those with $A\ket\psi\propto\ket b$.
 \end{propn}
-\ona{\emph{Proof.} Let $\ket\chi = U_b^\dagger\ket\phi/\|\phi\|$, $P_0 = \ket{0^n}\!\bra{0^n}$ and $P_j = \ket0\!\bra0_j\otimes\one_{\bar j}$. Then $C_G = \braket{\chi|\one-P_0|\chi}$ and $C_L = \braket{\chi|\one-\frac1n\sum_jP_j|\chi}$. All these projectors are diagonal in the computational basis, so it suffices to compare their diagonals. A string other than $0^n$ has a $1$ in some position, so $\one-P_0\le\sum_j(\one-P_j) = n(\one-\frac1n\sum_jP_j)$, which gives $C_G\le nC_L$; and $P_0\le P_j$ for every $j$, so $P_0\le\frac1n\sum_jP_j$, which gives $C_L\le C_G$. \qed}
-\onp{Proof: with $\ket\chi = U_b^\dagger\ket\phi/\|\phi\|$, compare the diagonal projectors $\one-\ket{0^n}\!\bra{0^n}$ and $\one-\frac1n\sum_j\ket0\!\bra0_j$.}
+\ona{\emph{Proof.} Let $P_0 = \ket{0^n}\!\bra{0^n}$. Then $C_G = \braket{\chi|\one-P_0|\chi}$ and $C_L = \braket{\chi|\one-\frac1n\sum_jP_j|\chi}$. All these projectors are diagonal in the computational basis, so it suffices to compare their diagonals. A string other than $0^n$ has a $1$ in some position, so $\one-P_0\le\sum_j(\one-P_j) = n(\one-\frac1n\sum_jP_j)$, which gives $C_G\le nC_L$; and $P_0\le P_j$ for every $j$, so $P_0\le\frac1n\sum_jP_j$, which gives $C_L\le C_G$. \qed}
+\onp{Proof: with $\ket\chi = U_b^\dagger\ket\phi/\|\phi\|$, compare the diagonal projectors $\one-\ket{0^n}\!\bra{0^n}$ and $\one-\frac1n\sum_jP_j$.}
 \end{frame}
+
+% the two costs on the cube (drawn by code/ch12_figures.py): the outcomes s of three qubits in layers by the number of
+% ones, discs of area proportional to p_s for a product state whose qubits read 1 with probabilities 0.1, 0.2 and 0.3
+\mode<all>{\gdef\localfig{%
+  \tikzset{lcedge/.style={gray!55,thin},lcdisc0/.style={fill=green!50!black},lcdisc1/.style={fill=blue!30},
+    lcdisc2/.style={fill=blue!55},lcdisc3/.style={fill=blue!80!black},lclabel/.style={anchor=west,font=\tiny,align=left,inner sep=0.5pt}}%
+  \ona{\tikzset{lctab/.style={font=\scriptsize}}}\onp{\tikzset{lctab/.style={font=\tiny}}}%
+  \fill[gray!8] (-2.25,0.7) rectangle (6.75,1.6) (-2.25,2.85) rectangle (6.75,3.75);
+  \input{figures/ch12/vqls_local.tex}%
+  \node[lctab,anchor=base] at (3.4,4.0) {$|s|$};
+  \node[lctab,anchor=base] at (4.3,4.0) {mass};
+  \node[lctab,anchor=base] at (5.25,4.0) {in $C_G$};
+  \node[lctab,anchor=base] at (6.25,4.0) {in $C_L$};
+  \node[lctab] at (3.4,0) {$0$};    \node[lctab] at (4.3,0) {$0.504$};    \node[lctab] at (5.25,0) {$0$};    \node[lctab] at (6.25,0) {$0$};
+  \node[lctab] at (3.4,1.15) {$1$}; \node[lctab] at (4.3,1.15) {$0.398$}; \node[lctab] at (5.25,1.15) {$1$}; \node[lctab] at (6.25,1.15) {$\frac13$};
+  \node[lctab] at (3.4,2.3) {$2$};  \node[lctab] at (4.3,2.3) {$0.092$};  \node[lctab] at (5.25,2.3) {$1$};  \node[lctab] at (6.25,2.3) {$\frac23$};
+  \node[lctab] at (3.4,3.45) {$3$}; \node[lctab] at (4.3,3.45) {$0.006$}; \node[lctab] at (5.25,3.45) {$1$}; \node[lctab] at (6.25,3.45) {$1$};
+  \draw[gray] (4.85,-0.45) -- (6.75,-0.45);
+  \node[lctab] at (5.25,-0.75) {$0.496$};
+  \node[lctab] at (6.25,-0.75) {$0.200$};
+  \ona{\node[note,anchor=east] (l1) at (-2.5,-0.5) {the target $000$, with $p_{000} = 0.504$:\\$C_G = 1-p_{000} = 0.496$ counts every\\other outcome fully};
+  \draw[notearrow] (l1.east) to[bend right=15] (-0.45,-0.05);
+  \node[note,anchor=east] (l2) at (-2.5,1.15) {one qubit reads $1$: the outcome\\costs $1$ in $C_G$, but only $\frac13$ in $C_L$};
+  \draw[notearrow] (l2.east) to[bend left=10] (-1.95,1.15);
+  \node[note,anchor=east] (l3) at (-2.5,2.6) {flipping a qubit to $0$ moves mass one\\layer down: $C_L$ falls at every step,\\$C_G$ only at the last step into $000$};
+  \draw[notearrow] (l3.east) to[bend left=15] (-0.75,1.75);
+  \node[note,anchor=east] (l4) at (-2.5,3.75) {all three qubits read $1$: $p_{111} = 0.006$,\\counted fully by both costs};
+  \draw[notearrow] (l4.east) to[bend left=10] (0.25,3.5);
+  \node[note,anchor=north] (l5) at (5.6,-1.05) {$C_L = \sum_sp_s|s|/3 = 0.200$, the mean of the\\probabilities $0.1$, $0.2$, $0.3$ that the qubits read $1$};}}}
+\begin{frame}\ft{The two costs on the cube}
+\ona{Figure~\ref{fig:ch12:local} compares the two costs on the outcomes of measuring $\ket\chi$ in the computational basis, for $n = 3$. The outcome $s\in\{0,1\}^n$ has the probability $p_s = |\braket{s|\chi}|^2$, and we draw the outcomes as the corners of a cube standing on $000$, in layers by the number $|s|$ of ones in $s$. The global cost counts every outcome other than $000$ fully, $C_G = 1-p_{000}$. The local cost counts the outcome $s$ by the fraction of the qubits that read $1$, since $\frac1n\sum_j\braket{\chi|\one-P_j|\chi}$ is the expected number of ones divided by $n$:}
+\begin{equation}\label{eq:ch12:layers}
+    C_G = \sum_{s\ne0^n}p_s,\qquad C_L = \sum_sp_s\,\frac{|s|}n .
+\end{equation}
+\ona{As $1/n\le|s|/n\le1$ for $s\ne0^n$, this is Proposition~\ref{propn:ch12:costs} again. In the figure, the three qubits read $1$ independently with the probabilities $0.1$, $0.2$ and $0.3$, so that $C_G = 0.496$ and $C_L = 0.200$. Turning a qubit that reads $1$ to $0$ moves probability from one layer to the next one down: $C_L$ falls at every such step, but $C_G$ only at the step into $000$. If each of $n$ qubits reads $1$ with the probability $q$, then $C_L = q$, whereas $C_G = 1-(1-q)^n$, which is $0.488$ for $q = 0.2$ and $n = 3$, $0.893$ for $n = 10$, and $1.000$ to three places for $n = 50$. The global cost saturates as $n$ grows, and Section~\ref{sec:ch12:plateau} shows the consequence for its derivatives.}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}[x=0.95cm,y=0.95cm]\localfig\end{tikzpicture}
+\caption{The two costs on the outcomes of three qubits, drawn as the corners of a cube in layers by the number $|s|$ of ones, for a product state whose qubits read $1$ with the probabilities $0.1$, $0.2$ and $0.3$: the discs have areas proportional to the probabilities $p_s$; the table gives the probability of each layer and its weight in $C_G$ and in $C_L$.}\label{fig:ch12:local}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.6\textwidth}\centering\begin{tikzpicture}[x=0.68cm,y=0.68cm]\localfig\end{tikzpicture}\end{column}
+\begin{column}{0.38\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item Outcome $s$, probability $p_s$, layer $|s|$.
+    \item $C_G = 1-p_{000} = 0.496$: every outcome but $000$ costs $1$.
+    \item $C_L = 0.200$: an outcome costs the fraction of its ones.
+    \item $n$ qubits, each $1$ with probability $q$: $C_L = q$, but $C_G = 1-(1-q)^n$.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
 
 \begin{frame}\ft{The Hadamard test}
 \onp{\footnotesize}
-\ona{Expanding $\ket\phi = \sum_lc_lA_l\ket\psi$, the two costs are sums of matrix elements of unitaries,}
+\ona{Expanding $\ket\phi = \sum_lc_lA_l\ket\psi$, the two costs become sums of matrix elements of unitaries. Since $\braket{\psi|A_lA_{l'}|\psi}$ is the complex conjugate of $\braket{\psi|A_{l'}A_l|\psi}$, the terms $(l,l')$ and $(l',l)$ of $\braket{\phi|\phi}$ add up to a real number, and}
 \begin{equation}\label{eq:ch12:terms}
     \braket{\phi|\phi} = \sum_{l,l'}c_lc_{l'}\,\mathrm{Re}\braket{\psi|A_lA_{l'}|\psi},\qquad
     \braket{b|\phi} = \sum_lc_l\braket{0|U_b^\dagger A_lV|0},
@@ -89,7 +280,7 @@ Prepare an ancilla in $\ket0$ and $\ket\psi$, apply $H$ to the ancilla, then $U$
   \draw[notearrow] ([xshift=3.0cm]h3.north west) to[bend right=15] (0.9,-0.32);
   \node[note,anchor=north west] (h4) at (2.3,-0.6) {$H$ interferes the two branches: the\\measurement gives $\mathrm{Pr}[0]-\mathrm{Pr}[1] = \mathrm{Re}\braket{\psi|A_lA_{l'}|\psi}$};
   \draw[notearrow] ([xshift=3.4cm]h4.north west) to[bend right=20] (6.1,0.92);}}}
-\begin{frame}\ft{The Hadamard test, pictured}
+\begin{frame}\ft{The circuit of the Hadamard test}
 \ona{Figure~\ref{fig:ch12:hadamard} shows the circuit of Lemma~\ref{lem:ch12:hadamard} for one term of \eqref{eq:ch12:terms}. The ancilla controls $A_{l'}$ and then $A_l$, so that the system carries $\ket\psi$ in one branch and $A_lA_{l'}\ket\psi$ in the other, and the final $H$ makes the two interfere. For the worked example below, with $L = 6$ terms, $\braket{\phi|\phi}$ needs $21$ such circuits, and the local cost $21$ for each of its three projectors, each with its own copies.}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\hadamardfig\end{tikzpicture}
 \caption{The Hadamard test for $\mathrm{Re}\braket{\psi|A_lA_{l'}|\psi}$: an ancilla (top) prepared by $H$, the ansatz $V(\boldsymbol\theta)$ on the system (bottom), $A_{l'}$ and $A_l$ controlled by the ancilla, and $H$ and a measurement of the ancilla; with $S^\dagger$ (dashed), the test gives the imaginary part.}\label{fig:ch12:hadamard}\end{figure}}
@@ -100,12 +291,12 @@ Prepare an ancilla in $\ket0$ and $\ket\psi$, apply $H$ to the ancilla, then $U$
 \end{itemize}}
 \end{frame}
 
-\begin{frame}\ft{Ansatz, optimizer, and reported scaling}
+\begin{frame}\ft{Ansatz, optimizer and reported scaling}
 \onp{\footnotesize}
 \begin{itemize}\setlength\itemsep{0.3em}
-    \item \textbf{Ansatz.} Hardware-efficient layers of $R_Y$ rotations and CZ gates for generic $A$; a problem-inspired alternating operator ansatz built from the $A_l$ and $U_b$ when $A$ has structure, as in QAOA.
-    \item \textbf{Optimizer.} Gradient descent with gradients from the shift rule, or COBYLA; the local cost has larger gradients than the global one for shallow circuits\ona{, as Section~\ref{sec:ch12:plateau} shows}.
-    \item \textbf{Reported scaling.} On Ising-inspired systems with up to $50$ qubits, simulated with tensor networks, \citet{bravoprieto2023vqls} observed a time to a fixed precision that grows linearly in $\kappa$, logarithmically in $1/\epsilon$ and polylogarithmically in $N$, for that family.
+    \item For a generic $A$, the ansatz is a hardware-efficient circuit of layers of $R_Y$ rotations and CZ gates; when $A$ has structure, an alternating operator ansatz built from the $A_l$ and $U_b$, as in QAOA, may be used instead.
+    \item The optimizer is gradient descent, with gradients from the shift rule of \Chap~\chref{C.PSR}, or COBYLA; the local cost has larger gradients than the global one for shallow circuits\ona{, as Section~\ref{sec:ch12:plateau} shows}.
+    \item On Ising-inspired systems with up to $50$ qubits, simulated with tensor networks, \citet{bravoprieto2023vqls} observed a time to a fixed precision that grows linearly in $\kappa$, logarithmically in $1/\epsilon$ and polylogarithmically in $N$, for that family.
 \end{itemize}
 \end{frame}
 
@@ -129,7 +320,7 @@ Prepare an ancilla in $\ket0$ and $\ket\psi$, apply $H$ to the ancilla, then $U$
 
 \begin{frame}\ft{The cost certifies the solution}
 \onp{\footnotesize}
-\ona{Let $\kappa = \|A\|\,\|A^{-1}\|$ be the condition number of $A$, and let $D(\psi,x) = \sqrt{1-|\braket{x|\psi}|^2}$ be the trace distance between the pure states $\ket\psi$ and $\ket x$.}
+\ona{The cost does not measure the error $D(\psi,x) = \sqrt{1-|\braket{x|\psi}|^2}$ of Definition~\ref{defn:ch12:qlsp} directly, but it bounds it in both directions, within factors of the condition number $\kappa = \|A\|\,\|A^{-1}\|$ of \eqref{eq:ch12:kappa}.}
 \begin{propn}\label{propn:ch12:cert}
 For every state $\ket\psi$,
 \begin{equation}\label{eq:ch12:cert}
@@ -168,7 +359,7 @@ Conversely, $P_b^\perp\phi = \beta P_b^\perp A\ket{x^\perp}$, so $\sqrt{C_G}\,\|
   \node[note,anchor=west] (t5) at (axis cs:155,1.5e-9) {$C_L$ (blue) and $C_G$ (black): $C_L\le C_G\le3C_L$\\throughout, and both reach $7.0\cdot10^{-10}$};
   \draw[notearrow] (t5.west) to[bend left=10] (axis cs:135,8e-10);}
 \end{axis}}}
-\begin{frame}\ft{Training, pictured}
+\begin{frame}\ft{Training on the worked example}
 \ona{Figure~\ref{fig:ch12:train} shows BFGS on the local cost of the worked example from random angles, with exact costs. In $140$ iterations, $C_L$ falls from $0.4906$ to $7.0\cdot10^{-10}$, $C_G$ from $0.9833$ to $7.0\cdot10^{-10}$, and the error $D$ from $0.9995$ to $2.6\cdot10^{-4}$. After $35$ iterations, $C_L\le10^{-6}$, and $D = 2.9\cdot10^{-3}$, against $\kappa\sqrt{C_G} = 5.1\cdot10^{-3}$ and $\kappa\sqrt{nC_L} = 6.6\cdot10^{-3}$. The bound of Proposition~\ref{propn:ch12:cert} holds at every iteration; the ratio $D/(\kappa\sqrt{C_G})$ is $0.101$ at the start and $0.996$ at the end, where the remaining error lies along the eigenvector of the least eigenvalue of $A$, and the bound is attained. In the tail, the costs fall a hundredfold and the error tenfold.}
 \ona{\gdef\trW{0.42\linewidth}\gdef\trH{0.34\linewidth}}\onp{\gdef\trW{4.5cm}\gdef\trH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\trainfig{}\end{tikzpicture}
@@ -202,7 +393,7 @@ Conversely, $P_b^\perp\phi = \beta P_b^\perp A\ket{x^\perp}$, so $\sqrt{C_G}\,\|
   \draw[notearrow] (r4.west) to[bend left=10] (axis cs:0.3,0.5);
   \draw[notearrow] (r4.west) to[bend left=15] (axis cs:3e-5,2.7e-4);}
 \end{axis}}}
-\begin{frame}\ft{The certificate, pictured}
+\begin{frame}\ft{The certificate on the worked example}
 \ona{Figure~\ref{fig:ch12:cert} plots the error against $\sqrt{C_G}$ on the worked example. All points lie in the band \eqref{eq:ch12:cert}. States of the ansatz at random angles have $D/\sqrt{C_G}$ between $1.00$ and $3.41$. Perturbing $\ket x$ along the eigenvector of the least eigenvalue of $A$ gives ratios up to $9.97$: $A$ shrinks the error by $\lambda_{\min} = 1/\kappa$ before the cost can see it, and the upper edge is attained. Perturbing it along the eigenvector of the largest eigenvalue gives ratios between $1.35$ and $2.50$. The training ends on the upper edge, where the slowest direction of the error is the least visible one.}
 \ona{\gdef\ceW{0.38\linewidth}\gdef\ceH{0.34\linewidth}}\onp{\gdef\ceW{4.6cm}\gdef\ceH{4.3cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\certfig{}\end{tikzpicture}
@@ -216,28 +407,11 @@ Conversely, $P_b^\perp\phi = \beta P_b^\perp A\ket{x^\perp}$, so $\sqrt{C_G}\,\|
 \end{itemize}\end{column}\end{columns}}
 \end{frame}
 
-\begin{frame}\ft{A ground-state problem}
-\onp{\footnotesize}
-\ona{The cost \eqref{eq:ch12:global} is the generalised Rayleigh quotient $C_G = \braket{\psi|H_G|\psi}/\braket{\psi|A^\dagger A|\psi}$ of the Hamiltonian}
-\begin{equation}\label{eq:ch12:HG}
-    H_G = A^\dagger(\one - \ket b\!\bra b)A.
-\end{equation}
-\begin{propn}\label{propn:ch12:gap}
-$H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its next eigenvalue is at least $\lambda_{\min}(A^\dagger A) = \|A^{-1}\|^{-2}$, which is $1/\kappa^2$ if $\|A\| = 1$.
-\end{propn}
-\ona{\emph{Proof.} $H_G = A^\dagger A-\ket a\!\bra a$ with $\ket a = A^\dagger\ket b$, and $H_G\ket x\propto A^\dagger(\one-\ket b\!\bra b)\ket b = 0$. By the Courant--Fischer theorem, the second eigenvalue is the maximum over vectors $u$ of the minimum of the Rayleigh quotient of $H_G$ over unit vectors orthogonal to $u$. Choosing $u = a$, the rank-one term vanishes on these vectors, and the minimum is at least $\lambda_{\min}(A^\dagger A)$. \qed}
-\ona{\citet{zhang2022computing} exploit this. Instead of optimising an ansatz to the ground state, they prepare any state with an overlap of order one with $\ket x$, by a constant-precision run of an adiabatic linear-systems solver, which takes $\widetilde{\mathcal O}(\kappa)$ time. They then estimate $\braket{x|M|x}$ by ground-state property estimation, evaluating the $M$-weighted cumulative distribution function directly at the energy zero, where the gap \eqref{eq:ch12:HG} separates $\ket x$ from the rest of the spectrum.}
-\begin{itemize}\setlength\itemsep{0.2em}
-    \item Gap amplification: $\sigma^+\otimes A^\dagger(\one-\ket b\!\bra b)+\sigma^-\otimes(\one-\ket b\!\bra b)A$ has the eigenvalues $\pm\sqrt{\lambda_j(H_G)}$, so the gap improves from $\kappa^{-2}$ to $\kappa^{-1}$.
-    \item The result: depth $\widetilde{\mathcal O}(\kappa)$ and expected time $\widetilde{\mathcal O}(\kappa\epsilon^{-2}\alpha^2)$ for an $\alpha$-block-encoded $M$, with a guarantee on $\epsilon$, no optimizer and no local minima.
-\end{itemize}
-\end{frame}
-
 \section{Global and local plateaus}\label{sec:ch12:plateau}
 
 \begin{frame}\ft{Barren plateaus, global and local}
 \onp{\footnotesize}
-\ona{The proposition above makes the two costs equivalent as certificates, but not as landscapes. \citet{McClean_2018} showed that, for parametrised circuits random enough to form approximate $2$-designs, the variance of every derivative of a cost vanishes exponentially in the number of qubits; \citet{Cerezo_2021_costfunct} showed that global costs, which compare all $n$ qubits at once, have such barren plateaus already for shallow circuits, while local costs, which compare one qubit at a time, have derivatives whose variance vanishes at most polynomially in $n$ when the depth grows as $\mathcal O(\log n)$. The cost $C_L$ was designed for this. Figure~\ref{fig:ch12:plateau} measures it on the family \eqref{eq:ch12:ising}, with four layers, for $n = 2,\dots,12$: the variance over $400$ random angles of the derivative of each cost with respect to the first angle.}
+\ona{Proposition~\ref{propn:ch12:costs} makes the two costs equivalent as certificates, but not as landscapes. \citet{McClean_2018} showed that, for parametrised circuits random enough to form approximate $2$-designs, the variance of every derivative of a cost vanishes exponentially in the number of qubits; \citet{Cerezo_2021_costfunct} showed that global costs, which compare all $n$ qubits at once, have such barren plateaus already for shallow circuits, while local costs, which compare one qubit at a time, have derivatives whose variance vanishes at most polynomially in $n$ when the depth grows as $\mathcal O(\log n)$. The cost $C_L$ was designed for this. Figure~\ref{fig:ch12:plateau} measures it on the family \eqref{eq:ch12:ising}, with four layers, for $n = 2,\dots,12$: the variance over $400$ random angles of the derivative of each cost with respect to the first angle.}
 \begin{itemize}\setlength\itemsep{0.2em}
     \item Global costs: the variance of the derivatives vanishes exponentially in $n$ \citep{McClean_2018,Cerezo_2021_costfunct}.
     \item Local costs with logarithmic depth: at most polynomially \citep{Cerezo_2021_costfunct}.
@@ -259,7 +433,7 @@ $H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its ne
   \draw[notearrow] (v3.west) to[bend left=15] (axis cs:12,1.4e-6);
   \node[note,anchor=west] (v4) at (axis cs:13.5,3e-6) {four layers, $400$ random angles for\\each $n$, exact simulations};}
 \end{axis}}}
-\begin{frame}\ft{Plateaus, pictured}
+\begin{frame}\ft{The variance of the derivatives}
 \ona{In Fig.~\ref{fig:ch12:plateau}, the variance of the derivative of $C_G$ falls from $0.107$ at $n = 2$ to $1.2\cdot10^{-6}$ at $n = 12$, by a factor of $92\,000$, about $2^{-1.56n}$; that of $C_L$ falls from $0.033$ to $5.4\cdot10^{-4}$, by a factor of $62$, about $n^{-2.2}$. The curves cross between $n = 5$ and $n = 6$. At $n = 12$, resolving the derivative of the global cost takes about $460$ times as many copies as that of the local one.}
 \ona{\gdef\plW{0.42\linewidth}\gdef\plH{0.32\linewidth}}\onp{\gdef\plW{4.8cm}\gdef\plH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\plateaufig{}\end{tikzpicture}
@@ -288,7 +462,7 @@ $H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its ne
   \node[note,anchor=west] (w4) at (axis cs:6.9,0.4) {$C_L$ at $n = 12$ (solid blue): between $0.360$\\and $0.471$: still a signal};
   \draw[notearrow] (w4.west) to[bend left=10] (axis cs:5.4,0.42);}
 \end{axis}}}
-\begin{frame}\ft{Slices, pictured}
+\begin{frame}\ft{The costs along one angle}
 \ona{Figure~\ref{fig:ch12:slice} shows the two costs along the first angle, with the other angles random, for $n = 4$ and $n = 12$. At $n = 12$, $C_G$ stays between $0.9967$ and $1$: a random state is almost orthogonal to $\ket b$ in a space of dimension $4096$, and $A$ does not change that. $C_L$, which asks each qubit separately, stays between $0.360$ and $0.471$, and its slope remains visible.}
 \ona{\gdef\slW{0.42\linewidth}\gdef\slH{0.3\linewidth}}\onp{\gdef\slW{4.8cm}\gdef\slH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\slicefig{}\end{tikzpicture}
@@ -301,7 +475,678 @@ $H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its ne
 \end{itemize}\end{column}\end{columns}}
 \end{frame}
 
-\section{The classical baseline}\label{sec:ch12:baseline}
+\section{Adiabatic solvers}\label{sec:ch12:adiabatic}
+
+\begin{frame}\ft{A ground-state problem}
+\onp{\footnotesize}
+\ona{The algorithms with guarantees start from an observation about the cost \eqref{eq:ch12:global}. Its numerator is $\braket{\psi|H_G|\psi}$ for the Hamiltonian}
+\begin{equation}\label{eq:ch12:HG}
+    H_G = A^\dagger(\one - \ket b\!\bra b)A,
+\end{equation}
+\ona{and its denominator is $\braket{\psi|A^\dagger A|\psi}$, so that $C_G$ is a generalised Rayleigh quotient, and minimising it is a ground-state problem.}
+\begin{propn}\label{propn:ch12:gap}
+$H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its next eigenvalue is at least $\lambda_{\min}(A^\dagger A) = \|A^{-1}\|^{-2} = 1/\kappa^2$.
+\end{propn}
+\ona{\emph{Proof.} $H_G = A^\dagger A-\ket a\!\bra a$ with $\ket a = A^\dagger\ket b$, and $H_G\ket x\propto A^\dagger(\one-\ket b\!\bra b)\ket b = 0$. By the Courant--Fischer theorem, the second eigenvalue is the maximum over vectors $u$ of the minimum of the Rayleigh quotient of $H_G$ over unit vectors orthogonal to $u$. Choosing $u = a$, the rank-one term vanishes on these vectors, and the minimum is at least $\lambda_{\min}(A^\dagger A)$. \qed}
+
+\ona{A gap of $1/\kappa^2$ is small. The adiabatic solvers of this section work instead with a Hamiltonian whose square contains $H_G$, and whose gap is $1/\kappa$. \citet{zhang2022computing} use the structure differently: they prepare a state with an overlap of order one with $\ket x$ by a constant-precision run of an adiabatic solver, and then estimate $\braket{x|M|x}$ by ground-state property estimation at the energy zero.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $C_G$ is a Rayleigh quotient of $H_G$: the variational solver solves a ground-state problem.
+    \item The gap of $H_G$ is only $1/\kappa^2$; the adiabatic solvers use a square root of $H_G$, with the gap $1/\kappa$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{From a linear system to a null space}
+\onp{\footnotesize}
+\ona{\citet{subasi2019quantum} and \citet{an2022quantum} add one ancilla qubit, written first, and set, with $Q_b = \one-\ket b\!\bra b$,}
+\begin{equation}\label{eq:ch12:H0H1}
+    H_0 = \sigma_x\otimes Q_b = \begin{pmatrix}0&Q_b\\Q_b&0\end{pmatrix},\qquad
+    H_1 = \sigma_+\otimes AQ_b+\sigma_-\otimes Q_bA = \begin{pmatrix}0&AQ_b\\Q_bA&0\end{pmatrix},
+\end{equation}
+\ona{where $\sigma_\pm = (\sigma_x\pm i\sigma_y)/2$, so that $\sigma_+ = \ket0\!\bra1$. Both matrices are Hermitian, as $(AQ_b)^\dagger = Q_bA$, and both have norm at most one.}
+\begin{lem}\label{lem:ch12:null}
+The null space of $H_0$ is spanned by $\ket{0,b}$ and $\ket{1,b}$, and that of $H_1$ by $\ket{0,x}$ and $\ket{1,b}$. Moreover,
+\begin{equation}\label{eq:ch12:H1sq}
+    H_1^2 = \begin{pmatrix}AQ_bA&0\\0&Q_bA^2Q_b\end{pmatrix},\qquad\text{so that}\qquad\bra{0,\psi}H_1^2\ket{0,\psi} = \braket{\psi|H_G|\psi}.
+\end{equation}
+\end{lem}
+\ona{\emph{Proof.} $H_1(u,v) = (AQ_bv,\,Q_bAu)$ vanishes if and only if $Q_bv = 0$, as $A$ is invertible, and $Q_bAu = 0$; that is, $v\propto b$ and $Au\propto b$, or $u\propto x$. For $H_0$, replace $A$ by $\one$. The square follows by multiplying the blocks, with $Q_b^2 = Q_b$, and its upper left block is $AQ_bA = H_G$, as $A$ is Hermitian. \qed}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item The start $\ket{0,b}$ is a zero-energy state of $H_0$, and the solution $\ket{0,x}$ one of $H_1$.
+    \item $\ket{1,b}$ is a zero-energy state of both, and is never reached.
+    \item On the states $\ket{0,\psi}$, $\braket{H_1^2}$ is the numerator of $C_G$: $H_1$ is a square root of $H_G$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The path and its gap}
+\onp{\footnotesize}
+\ona{The adiabatic solvers interpolate between the two Hamiltonians along a parameter $f\in[0,1]$:}
+\begin{equation}\label{eq:ch12:Hf}
+    H(f) = (1-f)H_0+fH_1 = \begin{pmatrix}0&A(f)Q_b\\Q_bA(f)&0\end{pmatrix},\qquad A(f) = (1-f)\one+fA.
+\end{equation}
+\begin{propn}\label{propn:ch12:path}
+For $0\le f\le1$, the null space of $H(f)$ is spanned by $\ket{0,x(f)}$, with $\ket{x(f)}\propto A(f)^{-1}\ket b$, and by $\ket{1,b}$. Every other eigenvalue of $H(f)$ has the absolute value at least
+\begin{equation}\label{eq:ch12:gapbound}
+    \Delta_*(f) = 1-f+f/\kappa .
+\end{equation}
+\end{propn}
+\ona{\emph{Proof.} The eigenvalues of $A(f)$ are $1-f+f\lambda$ for the eigenvalues $\lambda\in[1/\kappa,1]$ of $A$, so that $A(f)$ is positive definite with $\lambda_{\min}(A(f)) = \Delta_*(f)$, and Lemma~\ref{lem:ch12:null}, applied to $A(f)$ in place of $A$, gives the null space. The nonzero eigenvalues of a Hermitian matrix $\begin{pmatrix}0&M^\dagger\\M&0\end{pmatrix}$ are $\pm\sigma$ for the nonzero singular values $\sigma$ of $M$; here $M = Q_bA(f)$. Let $Mv = \sigma u$ and $M^\dagger u = \sigma v$ with unit vectors $u$, $v$ and $\sigma>0$. Since $u = Mv/\sigma$ lies in the range of $Q_b$, $Q_bu = u$, and then $\sigma v = A(f)Q_bu = A(f)u$, so that $\sigma = \|A(f)u\|\ge\Delta_*(f)$. \qed}
+
+\ona{The state $\ket{1,b}$ is never reached: $H(f)\ket{1,b} = 0$ for every $f$, so that for any evolution $\ket{\psi(t)}$ under $H(f(t))$, $\frac d{dt}\braket{1,b|\psi} = -i\braket{1,b|H|\psi} = 0$, and the overlap with $\ket{1,b}$ stays zero. The path to follow is the single state $\ket{0,x(f)}$, from $\ket{0,b}$ at $f = 0$ to $\ket{0,x}$ at $f = 1$, and its gap is at least $\Delta_*(f)$, which falls from $1$ to $1/\kappa$.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $H(f)$ has the zero-energy state $\ket{0,x(f)}$, $A(f)\ket{x(f)}\propto\ket b$: from $\ket{0,b}$ to $\ket{0,x}$.
+    \item Proof of the gap: a singular vector $u$ of $Q_bA(f)$ has $\sigma = \|A(f)u\|\ge\lambda_{\min}(A(f))$.
+    \item The gap bound $\Delta_*(f)$ falls from $1$ to $1/\kappa$; $\ket{1,b}$ is never reached.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{A second example}
+\onp{\footnotesize}
+\ona{The bound \eqref{eq:ch12:gapbound} is a worst case, and the right-hand side decides how close an instance comes to it. For the worked example of Section~\ref{sec:ch12:example}, $\ket x$ is within $D = 0.053$ of $\ket b = \ket+^{\otimes3}$, and the path is short. With $\ket b = \ket{000}$ instead, the gap of $H_1$ is $0.203$ at $\kappa = 10$ and $0.160$ at $\kappa = 100$, far above $1/\kappa$, as $\ket b$ has a large weight on the eigenvector of the least eigenvalue. For the adiabatic solvers we therefore take an example whose gap closes as $1/\kappa$: on $n = 3$ qubits,}
+\begin{equation}\label{eq:ch12:example2}
+    A = H^{\otimes3}\,\mathrm{diag}\big(1,\kappa^{-1/7},\kappa^{-2/7},\dots,\kappa^{-1}\big)\,H^{\otimes3},\qquad\ket b = \ket{000},
+\end{equation}
+\ona{whose eigenvalues are equally spaced on a logarithmic scale between $1/\kappa$ and $1$, with the eigenvectors $H^{\otimes3}\ket k$, on each of which $\ket b$ has the weight $\frac18$. $A$ is a combination of the eight Pauli strings made of $\one$ and $X$. For $\kappa = 10$, $\braket{b|x} = 0.8148$, so that $D(b,x) = 0.580$; $\|x\| = 5.079$; and the gap of $H(f)$ falls from $1$ at $f = 0$ to $0.5575$ at $f = \frac12$ and to $0.118$ at $f = 1$, against the bound $0.1$. As $\kappa$ grows from $2$ to $256$, $\kappa$ times the gap of $H_1$ grows only from $1.04$ to $1.68$.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item The Ising example: with $\ket+^{\otimes3}$, $\ket x$ is within $0.053$ of $\ket b$; with $\ket{000}$, the gap of $H_1$ is $0.203$ at $\kappa = 10$.
+    \item Second example: the eigenvalues $\kappa^{-k/7}$, $k = 0,\dots,7$, with the weight $\frac18$ of $\ket b$ on each eigenvector.
+    \item $\kappa = 10$: $\braket{b|x} = 0.815$, $\|x\| = 5.08$; the gap of $H(f)$ is $1$, $0.5575$ at $f = \frac12$, $0.118$ at $f = 1$.
+    \item $\kappa$ times the gap of $H_1$: from $1.04$ at $\kappa = 2$ to $1.68$ at $\kappa = 256$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The adiabatic theorem}
+\onp{\footnotesize}
+\ona{A \emph{schedule} is an increasing function $f:[0,1]\to[0,1]$ with $f(0) = 0$ and $f(1) = 1$. The adiabatic algorithm with the schedule $f$ and the \emph{runtime} $T$ evolves $\ket{0,b}$ under $H(f(t/T))$ for $0\le t\le T$; in the rescaled time $s = t/T$,}
+\begin{equation}\label{eq:ch12:schrodinger}
+    \frac iT\,\frac{d}{ds}\ket{\psi_T(s)} = H\big(f(s)\big)\ket{\psi_T(s)},\qquad\ket{\psi_T(0)} = \ket{0,b}.
+\end{equation}
+\ona{\Chap~\chref{C.Annealing} stated the adiabatic theorem informally; here we need it with its constants. Write $H(s)$ for $H(f(s))$, and $H'$ and $H''$ for its derivatives in $s$.}
+\begin{thm}[\citet{jansen2007bounds}]\label{thm:ch12:adiabatic}
+Let $H(s)$ be twice continuously differentiable, let $P(s)$ project onto an eigenspace of constant dimension that is separated from the rest of the spectrum by a gap $\Delta(s)>0$, and let $P(0)\ket{\psi_T(0)} = \ket{\psi_T(0)}$. Then $1-\braket{\psi_T(1)|P(1)|\psi_T(1)}\le\eta^2$, where, for a constant $C$ that depends only on the dimension of the eigenspace,
+\begin{equation}\label{eq:ch12:eta}
+\begin{split}
+    \eta = \frac CT\bigg(&\frac{\|H'(0)\|}{\Delta(0)^2}+\frac{\|H'(1)\|}{\Delta(1)^2}\\
+    &+\int_0^1\Big(\frac{\|H''(s)\|}{\Delta(s)^2}+\frac{\|H'(s)\|^2}{\Delta(s)^3}\Big)\,ds\bigg).
+\end{split}
+\end{equation}
+\end{thm}
+\ona{For the path \eqref{eq:ch12:Hf}, $P(s)$ projects onto the null space. Since the overlap with $\ket{1,b}$ stays zero, $P(1)\ket{\psi_T(1)} = \ket{0,x}\braket{0,x|\psi_T(1)}$, and the theorem gives $1-F_T\le\eta^2$ for the fidelity $F_T = |\braket{0,x|\psi_T(1)}|^2$: the trace distance $\sqrt{1-F_T}$ from $\ket{0,x}$ is at most $\eta$ \citep{an2022quantum}. The error is of the order $1/T$, with a constant that depends on how fast the path is traversed where the gap is small.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item Evolve $\ket{0,b}$ under $H(f(t/T))$ for $0\le t\le T$; the error is at most $\eta$, of order $1/T$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The linear schedule}
+\onp{\footnotesize}
+\begin{propn}\label{propn:ch12:vanilla}
+With the linear schedule $f(s) = s$, the error is at most $C\,(4\kappa^2+2\kappa+2)/T$, so that the runtime $T = \mathcal O(\kappa^2/\epsilon)$ reaches the error $\epsilon$.
+\end{propn}
+\ona{\emph{Proof.} Here $H' = H_1-H_0$, with $\|H'\|\le2$, and $H'' = 0$; the gap is at least $\Delta_*(s) = 1-as$, with $a = 1-1/\kappa$. The boundary terms of \eqref{eq:ch12:eta} are at most $2$ and $2\kappa^2$, and}
+\ona{\begin{equation*}
+    \int_0^1\frac{\|H'\|^2}{\Delta_*^3}\,ds\le4\int_0^1\frac{ds}{(1-as)^3} = 4\,\frac{(1-a)^{-2}-1}{2a} = 2\,\frac{\kappa^2-1}{1-1/\kappa} = 2\kappa(\kappa+1).
+\end{equation*}}
+\ona{Adding the three terms gives $2+2\kappa^2+2\kappa^2+2\kappa$. \qed}
+
+\ona{The bound is quadratic, not cubic, because the gap is small only near the end of the path; with the worst-case gap $1/\kappa$ along the whole path, the integral would be of the order $\kappa^3$, and this is the bound $\mathcal O(\kappa^3/\epsilon)$ usually quoted for the linear schedule \citep{an2022quantum}. Either way, the linear schedule spends as much time on the first half of the path, where the gap exceeds $\frac12$, as on the second, where it falls to $1/\kappa$. \citet{an2022quantum} call the resulting algorithm vanilla AQC.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $\|H'\|\le2$, $H'' = 0$, $\Delta_*(s) = 1-(1-1/\kappa)s$: the integral of $\|H'\|^2/\Delta_*^3$ is $2\kappa(\kappa+1)$.
+    \item Half of the time is spent where the gap exceeds $\frac12$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{A schedule adapted to the gap}
+\onp{\footnotesize}
+\ona{\citet{an2022quantum} slow the schedule down in proportion to a power of the gap bound, with $a = 1-1/\kappa$ as before:}
+\begin{equation}\label{eq:ch12:aqcp}
+    f'(s) = c_p\,\Delta_*\big(f(s)\big)^p,\quad f(0) = 0;\qquad f(s) = \frac\kappa{\kappa-1}\Big(1-\big(1+s(\kappa^{p-1}-1)\big)^{\frac1{1-p}}\Big)\quad(p\ne1),
+\end{equation}
+\ona{with $c_p = (\kappa^{p-1}-1)/(a(p-1))$ chosen so that $f(1) = 1$. Indeed, separating the variables, $\int_0^f(1-au)^{-p}\,du = \big((1-af)^{1-p}-1\big)/(a(p-1)) = c_ps$, which is solved for $f$. We call the resulting algorithm AQC($p$). For $p = 1$, the same computation gives $f(s) = (1-\kappa^{-s})/(1-1/\kappa)$.}
+\begin{propn}[\citet{an2022quantum}]\label{propn:ch12:aqcp}
+For $1<p<2$, the error of AQC($p$) is at most $C_p\,\kappa/T$, with $C_p = \mathcal O\big(1/((p-1)(2-p))\big)$; the runtime $T = \mathcal O(\kappa/\epsilon)$ reaches the error $\epsilon$.
+\end{propn}
+\ona{\emph{Proof.} Now $H' = f'(H_1-H_0)$ and $H'' = f''(H_1-H_0)$, with $f'' = pc_p\Delta_*^{p-1}\frac{d}{ds}\Delta_*(f(s)) = -apc_p^2\Delta_*^{2p-1}$. The boundary terms are at most $2c_p$ and $2c_p\Delta_*(1)^{p-2} = 2c_p\kappa^{2-p}$. In the integrals, substitute $ds = df/(c_p\Delta_*^p)$:}
+\ona{\begin{align*}
+    \int_0^1\frac{\|H'\|^2}{\Delta_*^3}\,ds&\le4c_p\int_0^1\Delta_*^{p-3}\,df = 4c_p\,\frac{\kappa^{2-p}-1}{a(2-p)},\\
+    \int_0^1\frac{\|H''\|}{\Delta_*^2}\,ds&\le2apc_p\int_0^1\Delta_*^{p-3}\,df = 2pc_p\,\frac{\kappa^{2-p}-1}{2-p}.
+\end{align*}}
+\ona{Finally $c_p\le\kappa^{p-1}/(a(p-1))$, so that $c_p\kappa^{2-p}\le\kappa/(a(p-1))$, and $a\ge\frac12$ for $\kappa\ge2$. \qed}
+
+\ona{For $p = 1$ and $p = 2$ the same computation gives $\kappa\log\kappa$. The gain over the linear schedule comes entirely from where the time is spent: the schedule moves fast where the gap is large, and slowly near $f = 1$. On a gate-based computer the evolution is simulated by a time-dependent Hamiltonian simulation, which adds a factor logarithmic in $T/\epsilon$ to the number of queries \citep{an2022quantum}.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item $f' = c_p\Delta_*^p$: fast where the gap is large, slow near $f = 1$.
+    \item Proof: substitute $ds = df/(c_p\Delta_*^p)$; every term is $\mathcal O(\kappa)$ for $1<p<2$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{A schedule flat at both ends}
+\onp{\footnotesize}
+\ona{If only the error at the end of the path matters, and not along it, \citet{an2022quantum} use the schedule}
+\begin{equation}\label{eq:ch12:aqcexp}
+    f(s) = \frac1{c_e}\int_0^s\exp\Big(-\frac1{u(1-u)}\Big)\,du,\qquad c_e = \int_0^1\exp\Big(-\frac1{u(1-u)}\Big)\,du,
+\end{equation}
+\ona{all of whose derivatives vanish at $s = 0$ and $s = 1$, as do those of $H(f(s))$. The boundary terms of \eqref{eq:ch12:eta} then vanish, and a finer analysis of the error at $s = 1$ alone shows that it is exponentially small in a power of $T$. We call the algorithm AQC(exp).}
+\begin{thm}[\citet{an2022quantum}]\label{thm:ch12:aqcexp}
+For $T$ large enough, and for constants $C$ and $C'$, the final error of AQC(exp) is at most
+\begin{equation*}
+    C\log(\kappa)\exp\Big(-C'\big(T/(\kappa\log^2\kappa)\big)^{1/4}\Big),
+\end{equation*}
+so that the runtime $T = \mathcal O\big(\kappa\log^2(\kappa)\log^4(\log(\kappa)/\epsilon)\big)$ reaches the error $\epsilon$.
+\end{thm}
+\ona{The dependence on $\epsilon$ is polylogarithmic, against $1/\epsilon$ for AQC($p$), at the price of a factor $\log^2\kappa$ and of a larger constant, so that for moderate $\epsilon$ AQC($p$) is faster. The schedule must also be implemented accurately, since the cancellation at the ends is lost under perturbations.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item All derivatives of $f$ vanish at both ends: the boundary terms vanish.
+    \item The error at the end is exponentially small in $T^{1/4}$: polylogarithmic in $1/\epsilon$.
+    \item For moderate $\epsilon$, AQC($p$) is faster.
+\end{itemize}}
+\end{frame}
+
+% the distance of the state to the instantaneous zero-energy state |0, x(f(s))> along the path, for the second example with
+% kappa = 10 and the runtime T = 400: the linear schedule (black), AQC(1.5) (blue), AQC(exp) (red)
+\mode<all>{\gdef\errfig#1{\begin{axis}[#1,width=\erW,height=\erH,scale only axis,clip mode=individual,ymode=log,xmin=0,xmax=1,ymin=5e-5,ymax=0.08,xtick={0,0.25,0.5,0.75,1},xlabel={$s = t/T$},ylabel={distance to $\ket{0,x(f(s))}$}]
+  \addplot[black,thick] table[x=s,y=van] {figures/ch12/ad_err.dat};
+  \addplot[blue!70!black,thick] table[x=s,y=p15] {figures/ch12/ad_err.dat};
+  \addplot[red!75!black,thick] table[x=s,y=exp] {figures/ch12/ad_err.dat};
+  \ona{\node[note,anchor=west] (e1) at (axis cs:1.12,0.05) {the linear schedule (black): the error grows\\as the gap closes, to $0.039$ at the end};
+  \draw[notearrow] (e1.west) to[bend right=15] (axis cs:0.96,0.022);
+  \node[note,anchor=west] (e2) at (axis cs:1.12,0.012) {AQC($1.5$) (blue) slows down where the\\gap is small: the error stays between\\$0.0022$ and $0.0075$ all the way};
+  \draw[notearrow] (e2.west) to[bend left=10] (axis cs:0.6,0.0062);
+  \node[note,anchor=west] (e3) at (axis cs:1.12,2.5e-3) {AQC(exp) (red) starts flat and makes no\\error at first; it reaches $0.019$ at $s = 0.73$};
+  \draw[notearrow] (e3.west) to[bend right=20] (axis cs:0.74,0.019);
+  \draw[notearrow] (e3.west) to[bend left=15] (axis cs:0.2,2.4e-4);
+  \node[note,anchor=west] (e4) at (axis cs:1.12,5e-4) {and undoes most of it as it slows down\\again: $0.0020$ at the end, the least of the three};
+  \draw[notearrow] (e4.west) to[bend left=10] (axis cs:0.99,0.0021);
+  \node[note,anchor=west] (e5) at (axis cs:1.12,1.1e-4) {early on, where the gap is large, the linear\\schedule is more accurate than AQC($1.5$):\\$0.0011$ against $0.0051$ at $s = 0.1$};
+  \draw[notearrow] (e5.west) to[bend left=20] (axis cs:0.1,0.0015);}
+\end{axis}}}
+\begin{frame}\ft{The error along the path}
+\ona{Figure~\ref{fig:ch12:err} follows the three schedules on the second example \eqref{eq:ch12:example2} with $\kappa = 10$, at the same runtime $T = 400$, and plots the distance of the evolving state to the instantaneous zero-energy state $\ket{0,x(f(s))}$. Early on, where the gap is large, the linear schedule is more accurate than AQC($1.5$), with $0.0011$ against $0.0051$ at $s = 0.1$, but its error grows as the gap closes, to $0.039$ at the end. AQC($1.5$) keeps the error between $0.0022$ and $0.0075$ throughout, and ends at $0.0074$. AQC(exp) makes no error at first, as the schedule hardly moves; its error reaches $0.019$ at $s = 0.73$, and then falls, as the schedule slows down again, to $0.0020$, the least of the three. Only the final error matters for the linear systems problem.}
+\ona{\gdef\erW{0.4\linewidth}\gdef\erH{0.32\linewidth}}\onp{\gdef\erW{4.6cm}\gdef\erH{4.2cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\errfig{}\end{tikzpicture}
+\caption{The distance of the state to the instantaneous zero-energy state $\ket{0,x(f(s))}$ along the path, for the second example with $\kappa = 10$ and the runtime $T = 400$: the linear schedule (black), AQC($1.5$) (blue) and AQC(exp) (red).}\label{fig:ch12:err}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\errfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item $\kappa = 10$, $T = 400$ for all three schedules.
+    \item Linear (black): $0.0011$ at $s = 0.1$, against $0.0051$ for AQC($1.5$), growing to $0.039$ as the gap closes.
+    \item AQC($1.5$) (blue): between $0.0022$ and $0.0075$ all the way.
+    \item AQC(exp) (red): $0.019$ at $s = 0.73$, but $0.0020$ at the end.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\begin{frame}\ft{The length of the path}
+\onp{\footnotesize}
+\ona{Another way to stay on the path is to measure, repeatedly, whether the state is still on it. The cost of doing so depends on the length of the path traced by the unit vector $\ket{x(f)}$, with the phases chosen so that $\braket{x(f)|\frac d{df}x(f)} = 0$:}
+\begin{equation}\label{eq:ch12:length}
+    \mathcal L = \int_0^1\Big\|\frac{d}{df}\ket{x(f)}\Big\|\,df .
+\end{equation}
+\begin{lem}\label{lem:ch12:length}
+$\big\|\frac d{df}\ket{x(f)}\big\|\le(1-1/\kappa)/\Delta_*(f)$, and hence $\mathcal L\le\ln\kappa$.
+\end{lem}
+\ona{\emph{Proof.} Let $\ket{y(f)} = A(f)^{-1}\ket b$. Differentiating $A(f)\ket y = \ket b$ gives $(A-\one)\ket y+A(f)\frac{d}{df}\ket y = 0$, so that $\frac d{df}\ket y = -A(f)^{-1}(A-\one)\ket y$. The derivative of $\ket x = \ket y/\|y\|$, with the phase as above, is the component of $\frac{d}{df}\ket y/\|y\|$ orthogonal to $\ket x$, and its norm is at most $\|A(f)^{-1}\|\,\|A-\one\| = (1-1/\kappa)/\Delta_*(f)$, as the eigenvalues of $A-\one$ lie in $[1/\kappa-1,0]$. Integrating, $\int_0^1\frac{1-1/\kappa}{1-(1-1/\kappa)f}\,df = \ln\kappa$. \qed}
+
+\ona{On the second example with $\kappa = 10$, the length is $0.662$, against the bound $\ln10 = 2.303$. A path from $\ket b$ to $\ket x$ is at least as long as the arc between them, $\arccos|\braket{b|x}| = 0.618$.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item Proof: $\frac d{df}A(f)^{-1}\ket b = -A(f)^{-1}(A-\one)A(f)^{-1}\ket b$, with $\|A-\one\|\le1-1/\kappa$.
+    \item Second example, $\kappa = 10$: $\mathcal L = 0.662$, against the bound $\ln10 = 2.303$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The randomization method}
+\onp{\footnotesize}
+\ona{Let $0 = f_0<f_1<\dots<f_q = 1$, and suppose that we could measure, at each $f_j$, whether the state is $\ket{0,x(f_j)}$.}
+\begin{lem}\label{lem:ch12:zeno}
+If each piece of the path between consecutive points has length at most $\mathcal L/q$, the $q$ measurements, starting from $\ket{0,b}$, all succeed with probability at least $1-\mathcal L^2/q$.
+\end{lem}
+\ona{\emph{Proof.} For unit vectors, $\mathrm{Re}\braket{u|v} = 1-\frac12\|u-v\|^2$, and the chord is shorter than the arc, so that $|\braket{x(f_{j-1})|x(f_j)}|\ge1-\mathcal L^2/(2q^2)$. After a successful measurement the state is $\ket{0,x(f_{j-1})}$, and the next measurement succeeds with the probability $|\braket{x(f_{j-1})|x(f_j)}|^2$. The product of the $q$ probabilities is at least $(1-\mathcal L^2/(2q^2))^{2q}\ge1-\mathcal L^2/q$, by Bernoulli's inequality. \qed}
+
+\ona{By Lemma~\ref{lem:ch12:length}, the points with $-\ln\big(1-(1-1/\kappa)f_j\big) = (j/q)\ln\kappa$, equally spaced in the bound on the length, satisfy the hypothesis with $\mathcal L = \ln\kappa$; they are $f_j = (1-\kappa^{-j/q})/(1-1/\kappa)$, the schedule AQC($1$) at $s = j/q$. \citet{subasi2019quantum} replace each measurement by an evolution under $H(f_j)$ for a random time $t_j$, uniform in $[0,2\pi/\Delta_*(f_j)]$. The evolution leaves the zero-energy component unchanged, and for every other eigenvalue $\mu$ of $H(f_j)$ the average of $e^{-it_j\mu}$ has the modulus $|\sin(\pi\omega)|/(\pi\omega)\le1/\pi$, where $\omega = |\mu|/\Delta_*(f_j)\ge1$: the evolution dephases the zero-energy component from the rest, which is what the argument above requires \citep{boixo2009eigenpath}. The output is a mixture, judged by its trace distance.}
+\begin{propn}[\citet{subasi2019quantum}]\label{propn:ch12:rm}
+With $q = \mathcal O(\ln^2(\kappa)/\epsilon)$ points, the randomization method reaches the error $\epsilon$ in the expected total time $\sum_j\pi/\Delta_*(f_j) = \mathcal O(\kappa\log(\kappa)/\epsilon)$.
+\end{propn}
+\ona{\emph{The time.} Since $\Delta_*(f_j) = \kappa^{-j/q}$, the total is $\pi\sum_{j=1}^q\kappa^{j/q} = \pi\kappa^{1/q}(\kappa-1)/(\kappa^{1/q}-1)\le\pi e\,q\kappa/\ln\kappa$ for $q\ge\ln\kappa$, as $\kappa^{1/q}-1\ge(\ln\kappa)/q$. With $q = \ln^2(\kappa)/\epsilon$ this is $\pi e\,\kappa\ln(\kappa)/\epsilon$. That the random evolutions achieve what exact measurements would, up to constants, is the content of the analysis of \citet{subasi2019quantum}. \qed}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item Points equally spaced in the bound $\ln\kappa$ on the length: the schedule AQC($1$) at $s = j/q$.
+    \item A random evolution for $t_j\in[0,2\pi/\Delta_*]$ dephases the zero-energy component: a measurement.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{QAOA as a discretised schedule}
+\onp{\footnotesize}
+\ona{A gate-based computer can follow a schedule by splitting it into $P$ steps of the duration $T/P$, and each step into two evolutions, $e^{-i\tau H(f)}\approx e^{-i\tau fH_1}e^{-i\tau(1-f)H_0}$, with an error of the order $\tau^2\|[H_0,H_1]\|$. The result is a QAOA circuit (\Chap~\chref{C.QAOA}) of depth $P$, with $H_0$ in the role of the mixer and $H_1$ in that of the cost,}
+\begin{equation}\label{eq:ch12:qaoa}
+    \ket{\psi(\boldsymbol\beta,\boldsymbol\gamma)} = e^{-i\gamma_PH_1}e^{-i\beta_PH_0}\cdots e^{-i\gamma_1H_1}e^{-i\beta_1H_0}\ket{0,b},\qquad\beta_k = \tfrac TP\big(1-f(s_k)\big),\quad\gamma_k = \tfrac TPf(s_k),
+\end{equation}
+\ona{with $s_k = (k-\frac12)/P$ and the total time $T = \sum_k(\beta_k+\gamma_k)$. (In \Chap~\chref{C.QAOA} the depth is $p$; here $p$ is the exponent of the schedule.) \citet{an2022quantum} free the $2P$ angles and choose them variationally. Since $e^{-i\beta H_0}$ and $e^{-i\gamma H_1}$ fix $\ket{1,b}$, the state \eqref{eq:ch12:qaoa} is orthogonal to $\ket{1,b}$ for all angles, and by Lemma~\ref{lem:ch12:null} the natural cost is $\braket{\psi|H_1^2|\psi}$; on the ancilla value $0$ it is the numerator $\braket{\psi|H_G|\psi}$ of the global cost of VQLS. QAOA for linear systems is thus a variational solver whose ansatz is the discretised adiabatic path.}
+\begin{lem}\label{lem:ch12:qaoacert}
+For every state $\ket\psi$ orthogonal to $\ket{1,b}$, with $D = \sqrt{1-|\braket{0,x|\psi}|^2}$, we have $D^2/\kappa^2\le\braket{\psi|H_1^2|\psi}\le D^2$.
+\end{lem}
+\ona{\emph{Proof.} Write $\ket\psi = \alpha\ket{0,x}+\beta\ket{\psi_\perp}$, with $\ket{\psi_\perp}$ orthogonal to the null space of $H_1$ and $|\beta| = D$. Then $\braket{\psi|H_1^2|\psi} = D^2\braket{\psi_\perp|H_1^2|\psi_\perp}$, and the eigenvalues of $H_1^2$ on the complement of the null space lie in $[1/\kappa^2,1]$, by Proposition~\ref{propn:ch12:path} with $f = 1$. \qed}
+
+\ona{As for the certificate of Proposition~\ref{propn:ch12:cert}, guaranteeing $D\le\epsilon$ requires estimating $\braket{H_1^2}$ to the precision $\epsilon^2/\kappa^2$, that is, of the order of $\kappa^4/\epsilon^4$ copies by Hoeffding's inequality \citep{an2022quantum}, and the angles must be found by an optimizer, which may stop at a local minimum (\Chap~\chref{C.QAOA}). With the best angles and enough layers, QAOA is at least as fast as any discretised schedule, and hence, by Theorem~\ref{thm:ch12:aqcexp}, needs at most the time $T = \mathcal O(\kappa\,\mathrm{poly}\log(\kappa/\epsilon))$.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item The discretised schedule is a QAOA circuit; free angles, the cost $\braket{H_1^2}$: a variational solver.
+    \item Certifying $D\le\epsilon$ needs $\braket{H_1^2}$ to the precision $\epsilon^2/\kappa^2$: of order $\kappa^4/\epsilon^4$ copies.
+\end{itemize}}
+\end{frame}
+
+% QAOA of depth 8 on the second example with kappa = 10: the angles of the discretised AQC(1.5) schedule with T = 20
+% (dashed, open marks) and the angles after BFGS on <H1^2> from them (solid, filled marks); beta (blue), gamma (red)
+\mode<all>{\gdef\qaoafig#1{\begin{axis}[#1,width=\qaW,height=\qaH,scale only axis,clip mode=individual,ymode=log,xmin=0.5,xmax=8.5,ymin=0.015,ymax=25,xtick={1,...,8},xlabel={layer $k$},ylabel={angle}]
+  \addplot[blue!70!black,densely dashed,mark=o,mark size=1.6pt] table[x=k,y=beta0] {figures/ch12/ad_qaoa.dat};
+  \addplot[red!75!black,densely dashed,mark=square,mark size=1.5pt] table[x=k,y=gamma0] {figures/ch12/ad_qaoa.dat};
+  \addplot[blue!70!black,thick,mark=*,mark size=1.6pt] table[x=k,y=beta] {figures/ch12/ad_qaoa.dat};
+  \addplot[red!75!black,thick,mark=square*,mark size=1.5pt] table[x=k,y=gamma] {figures/ch12/ad_qaoa.dat};
+  \ona{\node[note,anchor=west] (q1) at (axis cs:9.6,16) {the cost angles $\gamma_k$ (red) after BFGS on\\$\braket{H_1^2}$: from $1.76$ to $11.2$, the time\\crowding towards $f = 1$};
+  \draw[notearrow] (q1.west) to[bend right=10] (axis cs:7.1,11.6);
+  \node[note,anchor=west] (q2) at (axis cs:9.6,3.2) {the discretised AQC($1.5$) schedule,\\$T = 20$ in $8$ layers (dashed): the error\\is $0.149$};
+  \draw[notearrow] (q2.west) to[bend left=10] (axis cs:6.1,2.35);
+  \draw[notearrow] (q2.west) to[bend left=20] (axis cs:5.1,0.29);
+  \node[note,anchor=west] (q3) at (axis cs:9.6,0.6) {the mixer angles $\beta_k$ (blue) fall from $1.83$\\to $0.06$: the mixer is turned off as the\\cost is turned on};
+  \draw[notearrow] (q3.west) to[bend left=10] (axis cs:6.1,0.28);
+  \node[note,anchor=west] (q4) at (axis cs:9.6,0.12) {$\beta_1$ is not moved: $e^{-i\beta H_0}$ fixes $\ket{0,b}$;\\nor is $\gamma_8$: the state it meets is\\already in the null space of $H_1$};
+  \draw[notearrow] (q4.west) to[bend left=25] (axis cs:1.05,1.95);
+  \draw[notearrow] (q4.west) to[bend right=15] (axis cs:8,2.1);
+  \node[note,anchor=west] (q5) at (axis cs:9.6,0.025) {the optimum: the error $3.8\cdot10^{-6}$ at the\\total time $49.6$; starts from $T = 10$ to $40$\\reach the same angles within $2\cdot10^{-3}$};}
+\end{axis}}}
+\begin{frame}\ft{From the discretised schedule to the variational angles}
+\ona{Figure~\ref{fig:ch12:qaoa} starts BFGS on the cost $\braket{\psi|H_1^2|\psi}$ of the second example with $\kappa = 10$ from the discretised AQC($1.5$) schedule with $T = 20$ and $P = 8$ layers, at which the error is $0.149$. After $593$ iterations the error is $3.8\cdot10^{-6}$, at the total time $49.6$: eight layers suffice to represent $\ket{0,x}$ in this example. The optimised angles keep the shape of the schedule. The mixer angles $\beta_k$ fall from $1.83$ to $0.06$ and the cost angles $\gamma_k$ grow from $1.76$ to $11.2$, so that the effective parameter $f_k = \gamma_k/(\beta_k+\gamma_k)$ of the $k$th layer grows from $0.48$ to $0.99$, and most of the time is spent near $f = 1$, where the gap is small. Starts from the schedules with $T = 10$, $15$, $30$ and $40$ reach the same angles, within $2\cdot10^{-3}$, except $\beta_1$ and $\gamma_8$, which act trivially: $e^{-i\beta H_0}$ fixes $\ket{0,b}$, and the last layer meets a state that is already in the null space of $H_1$. The variational solver does not discard the adiabatic structure: it starts from it, as the continuous warm start of \Chap~\chref{C.WSContinuous} starts from a relaxation, and adjusts it.}
+\ona{\gdef\qaW{0.38\linewidth}\gdef\qaH{0.32\linewidth}}\onp{\gdef\qaW{4.4cm}\gdef\qaH{4.2cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\qaoafig{}\end{tikzpicture}
+\caption{QAOA of depth $8$ on the second example with $\kappa = 10$: the mixer angles $\beta_k$ (blue) and the cost angles $\gamma_k$ (red) of the discretised AQC($1.5$) schedule with $T = 20$ (dashed, open marks), and after BFGS on $\braket{H_1^2}$ from them (solid, filled marks).}\label{fig:ch12:qaoa}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\qaoafig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item Dashed: the discretised AQC($1.5$) schedule, $T = 20$, $8$ layers; the error $0.149$.
+    \item Solid: after BFGS on $\braket{H_1^2}$; the error $3.8\cdot10^{-6}$, the total time $49.6$.
+    \item $\beta_k$ (blue) falls from $1.83$ to $0.06$, $\gamma_k$ (red) grows from $1.76$ to $11.2$.
+    \item Starts from $T = 10$ to $40$ reach the same angles.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\section{The discrete adiabatic method}\label{sec:ch12:walk}
+
+\begin{frame}\ft{Walking instead of evolving}
+\onp{\footnotesize}
+\ona{Every adiabatic solver so far must simulate an evolution under a time-dependent Hamiltonian, and the simulation adds a logarithmic factor to the time $T$. \citet{costa2022optimal} avoid the simulation altogether: they apply, repeatedly, a unitary whose eigenvectors are those of $H(f)$, the \emph{qubitised walk}. For a Hermitian $\tilde H$ with $\|\tilde H\|\le1$, and $S = \sqrt{\one-\tilde H^2}$, which commutes with $\tilde H$, let}
+\begin{equation}\label{eq:ch12:walk}
+    U = \begin{pmatrix}\tilde H&S\\S&-\tilde H\end{pmatrix},\qquad W = (Z\otimes\one)\,U = \begin{pmatrix}\tilde H&S\\-S&\tilde H\end{pmatrix}.
+\end{equation}
+\ona{$U$ is Hermitian and $U^2 = \one$, so that $U$ is a $(1,1)$-block encoding of $\tilde H$ that is its own inverse, and the walk $W$ is the block encoding followed by the reflection $Z = 2\ket0\!\bra0-\one$ of the ancilla.}
+\begin{lem}\label{lem:ch12:walk}
+If $\tilde H\ket\lambda = \lambda\ket\lambda$, the plane spanned by $\ket{0,\lambda}$ and $\ket{1,\lambda}$ is invariant under $W$, which acts on it as the rotation $\begin{pmatrix}\lambda&\sqrt{1-\lambda^2}\\-\sqrt{1-\lambda^2}&\lambda\end{pmatrix}$, with the eigenvalues $e^{\pm i\arccos\lambda}$.
+\end{lem}
+\ona{\emph{Proof.} On $\ket\lambda$, $\tilde H$ and $S$ act as the numbers $\lambda$ and $\sqrt{1-\lambda^2}$; substituting them in \eqref{eq:ch12:walk} gives the matrix, whose trace is $2\lambda$ and whose determinant is $1$. \qed}
+
+\ona{A zero-energy state of $\tilde H$ thus gives the eigenvalues $\pm i$ of $W$, and an eigenvalue $\lambda$ with $|\lambda|\ge\Delta$ gives eigenvalues whose phases $\pm\arccos\lambda$ lie at the angular distance $\arcsin|\lambda|\ge\Delta$ from $\pm\pi/2$: the gap of $\tilde H$ becomes an arc on the unit circle. A circuit for $W$ makes one query to a block encoding of $\tilde H$. \citet{costa2022optimal} block encode $H(f)$ as a combination of $H_0$ and $H_1$ with the normalisation $\alpha(f) = \sqrt{2((1-f)^2+f^2)}$, between $1$ and $\sqrt2$, and walk with $\tilde H = H(f)/\alpha(f)$. Their circuit has more ancillas than \eqref{eq:ch12:walk}, but acts in the same way on the planes of the lemma; we simulate \eqref{eq:ch12:walk}.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item $U$ is a block encoding of $\tilde H$ and its own inverse; the walk $W$ adds the reflection $Z$.
+    \item Zero energy becomes the eigenvalues $\pm i$; the gap $\Delta$ becomes an arc $\arcsin\Delta\ge\Delta$.
+    \item One walk step is one query.
+\end{itemize}}
+\end{frame}
+
+% the eigenvalues e^{+-i arccos(lambda)} of the walk of H(f(s))/alpha, for the second example with kappa = 10, on three
+% concentric circles: s = 0 (inner), s = 1/2 (middle), s = 1 (outer); the zero-energy states at +-i (red), the gap arcs (green)
+\mode<all>{\gdef\circfig#1{\begin{axis}[#1,width=\ciW,height=\ciW,scale only axis,axis equal image,hide axis,xmin=-2.25,xmax=2.25,ymin=-2.25,ymax=2.25,clip=false]
+  \addplot[gray!60,domain=0:360,samples=121] ({cos(x)},{sin(x)});
+  \addplot[gray!60,domain=0:360,samples=121] ({1.5*cos(x)},{1.5*sin(x)});
+  \addplot[gray!60,domain=0:360,samples=121] ({2*cos(x)},{2*sin(x)});
+  \addplot[green!50!black,line width=2pt,domain=45:135,samples=30] ({cos(x)},{sin(x)});
+  \addplot[green!50!black,line width=2pt,domain=78.49:101.51,samples=20] ({1.5*cos(x)},{1.5*sin(x)});
+  \addplot[green!50!black,line width=2pt,domain=85.22:94.78,samples=20] ({2*cos(x)},{2*sin(x)});
+  \addplot[blue!70!black,only marks,mark=*,mark size=1.3pt,restrict expr to domain={\thisrow{s}}{0:0}] table[x expr={cos(deg(\thisrow{phase}))},y expr={sin(deg(\thisrow{phase}))}] {figures/ch12/ad_circle.dat};
+  \addplot[blue!70!black,only marks,mark=*,mark size=1.3pt,restrict expr to domain={\thisrow{s}}{0.4:0.6}] table[x expr={1.5*cos(deg(\thisrow{phase}))},y expr={1.5*sin(deg(\thisrow{phase}))}] {figures/ch12/ad_circle.dat};
+  \addplot[blue!70!black,only marks,mark=*,mark size=1.3pt,restrict expr to domain={\thisrow{s}}{0.9:1.1}] table[x expr={2*cos(deg(\thisrow{phase}))},y expr={2*sin(deg(\thisrow{phase}))}] {figures/ch12/ad_circle.dat};
+  \addplot[red!75!black,only marks,mark=*,mark size=2pt] coordinates {(0,1) (0,1.5) (0,2) (0,-1) (0,-1.5) (0,-2)};
+  \node[font=\scriptsize] at (axis cs:2.3,0) {$1$};
+  \ona{\node[note,anchor=west] (c1) at (axis cs:2.9,2.0) {the zero-energy states of $H(f)$ stay at $\pm i$\\(red) at every $s$: the walk keeps them there};
+  \draw[notearrow] (c1.west) to[bend right=15] (axis cs:0.1,2.02);
+  \node[note,anchor=west] (c2) at (axis cs:2.9,1.1) {$s = 0$ (inner circle): the walk of $H_0/\sqrt2$,\\with the phases $\pm\pi/4$, $\pm\pi/2$, $\pm3\pi/4$; the gap\\is the arc of $45^\circ$ (green)};
+  \draw[notearrow] (c2.west) to[bend right=10] (axis cs:0.72,0.72);
+  \node[note,anchor=west] (c3) at (axis cs:2.9,0.1) {$s = \frac12$ (middle): $f = 0.855$, the arc shrinks\\to $\arcsin0.1995 = 11.5^\circ$};
+  \draw[notearrow] (c3.west) to[bend left=10] (axis cs:0.35,1.46);
+  \node[note,anchor=west] (c4) at (axis cs:2.9,-0.8) {$s = 1$ (outer): the arc $\arcsin(0.118/\sqrt2)$\\$= 4.78^\circ$, the smallest along the walk};
+  \draw[notearrow] (c4.west) to[bend right=25] (axis cs:0.2,1.99);
+  \node[note,anchor=west] (c5) at (axis cs:2.9,-1.7) {every other eigenvalue $\lambda$ of $H/\alpha$ gives the pair\\$e^{\pm i\arccos\lambda}$, mirrored in the real axis (blue)};
+  \draw[notearrow] (c5.west) to[bend left=10] (axis cs:1.75,-0.95);}
+\end{axis}}}
+\begin{frame}\ft{The walk on the unit circle}
+\ona{Figure~\ref{fig:ch12:circle} shows the eigenvalues of the walk for the second example with $\kappa = 10$, at $s = 0$, $\frac12$ and $1$ along the AQC($1.5$) schedule, on three circles. The zero-energy states of $H(f)$ give the eigenvalues $\pm i$ at every $s$. At $s = 0$ the walk is that of $H_0/\sqrt2$, whose eigenvalues $0$ and $\pm1/\sqrt2$ give the phases $\pm\pi/2$, $\pm\pi/4$ and $\pm3\pi/4$, and the gap is an arc of $45^\circ$. At $s = \frac12$, where $f = 0.855$, the gap of $H/\alpha$ is $0.1995$ and the arc $11.5^\circ$; at $s = 1$ the gap is $0.118/\sqrt2 = 0.083$, and the arc $4.78^\circ$. The walk follows its eigenvectors as the adiabatic evolution follows those of $H(f)$, and its steps must be short where the arc is small.}
+\ona{\gdef\ciW{0.3\linewidth}}\onp{\gdef\ciW{4.1cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\circfig{}\end{tikzpicture}
+\caption{The eigenvalues of the walk $W$ of $H(f(s))/\alpha(f(s))$ for the second example with $\kappa = 10$, along the AQC($1.5$) schedule, at $s = 0$ (inner circle), $s = \frac12$ (middle) and $s = 1$ (outer): the zero-energy states at $\pm i$ (red), the other eigenvalues (blue), and the gap arcs about $i$ (green).}\label{fig:ch12:circle}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\circfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item $\kappa = 10$; $s = 0$, $\frac12$, $1$ from the inner circle out.
+    \item The zero-energy states stay at $\pm i$ (red).
+    \item The gap arc (green): $45^\circ$, $11.5^\circ$, $4.78^\circ$.
+    \item Each other eigenvalue $\lambda$ gives $e^{\pm i\arccos\lambda}$ (blue).
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\begin{frame}\ft{The discrete adiabatic theorem}
+\onp{\footnotesize}
+\ona{The walk is applied $T$ times while the schedule advances. With $W(s)$ the walk of $H(f(s))/\alpha(f(s))$,}
+\begin{equation}\label{eq:ch12:UT}
+    U_T = W\big(\tfrac{T-1}T\big)\cdots W\big(\tfrac1T\big)\,W(0).
+\end{equation}
+\ona{No Hamiltonian is simulated: the steps themselves are the evolution. The \emph{discrete adiabatic theorem} of \citet{dranov1998discrete}, made quantitative by \citet{costa2022optimal}, compares $U_T$ with the ideal adiabatic evolution $U_T^A$, which maps the eigenvectors of interest of $W(0)$ exactly to those of $W(1)$. Let the differences of the walk satisfy $\|W(s+\frac1T)-W(s)\|\le c_1(s)/T$ and $\|W(s+\frac2T)-2W(s+\frac1T)+W(s)\|\le c_2(s)/T^2$, and let $\Delta(s)$ be the angular gap between the arcs that contain the eigenvalues of interest and the others at three consecutive steps. Write $\hat c_k(s)$ for the largest value of $c_k$, and $\check\Delta(s)$ for the least value of $\Delta$, at the steps $s-\frac1T$, $s$, $s+\frac1T$.}
+\ona{\begin{thm}[\citet{costa2022optimal}]\label{thm:ch12:dat}
+If $T\ge\max_s4\hat c_1(s)/\check\Delta(s)$, then
+\begin{equation}\label{eq:ch12:dat}
+    \|U_T-U_T^A\|\le\frac{12\hat c_1(0)}{T\check\Delta(0)^2}+\frac{12\hat c_1(1)}{T\check\Delta(1)^2}+\frac{6\hat c_1(1)}{T\check\Delta(1)}+\sum_{m=1}^{T-1}\frac{305\,\hat c_1(\frac mT)^2}{T^2\check\Delta(\frac mT)^3}+\sum_{m=0}^{T-1}\frac{44\,\hat c_1(\frac mT)^2}{T^2\check\Delta(\frac mT)^2}+\sum_{m=1}^{T-1}\frac{32\,\hat c_2(\frac mT)}{T^2\check\Delta(\frac mT)^2}.
+\end{equation}
+With the schedule AQC($3/2$) and $T\ge\max(\kappa,39\sqrt\kappa)$, this gives $\|U_T-U_T^A\|\le44864\,\kappa/T+\mathcal O(\sqrt\kappa/T)$.
+\end{thm}}
+\onp{\begin{thm}[\citet{costa2022optimal}]
+If the walk changes by at most $c_1/T$ in a step, and its second differences are at most $c_2/T^2$, then $\|U_T-U_T^A\|$ is at most a sum of boundary terms $c_1/(T\Delta^2)$ and of sums $\sum_m\big(c_1^2/(T^2\Delta^3)+c_2/(T^2\Delta^2)\big)$, with explicit constants. With AQC($3/2$), $\|U_T-U_T^A\|\le44864\,\kappa/T+\mathcal O(\sqrt\kappa/T)$.
+\end{thm}}
+\ona{The bound is Theorem~\ref{thm:ch12:adiabatic} with differences in place of derivatives and sums in place of integrals. The walk depends on $s$ only through the rotation that combines $H_0$ and $H_1$, and one may take $c_1(s) = 2T\big(f(s+\frac1T)-f(s)\big)$; with the AQC($p$) schedule, the sums then behave as the integrals in the proof of Proposition~\ref{propn:ch12:aqcp}. A numerical evaluation of \eqref{eq:ch12:dat} gives about $2305\,\kappa/T$ \citep{costa2022optimal}. Thus $\mathcal O(\kappa)$ steps, that is, $\mathcal O(\kappa)$ queries, reach a constant error, with no logarithmic factor; Section~\ref{sec:ch12:compare} measures how many are needed.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item The analogue of the continuous theorem: differences for derivatives, sums for integrals.
+    \item AQC($3/2$): the error is at most $44864\,\kappa/T$; numerically, the bound is about $2305\,\kappa/T$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Eigenstate filtering}
+\onp{\footnotesize}
+\ona{The walk brings the error to a constant; a polynomial of the final Hamiltonian $H_1$ then removes what is left outside its null space. For $0<\Delta<1$ and an integer $\ell\ge1$, let}
+\begin{equation}\label{eq:ch12:filter}
+    R_\ell(x;\Delta) = T_\ell\Big(-1+2\,\frac{x^2-\Delta^2}{1-\Delta^2}\Big)\Big/T_\ell\Big(-1-2\,\frac{\Delta^2}{1-\Delta^2}\Big),
+\end{equation}
+\ona{where $T_\ell$ is the Chebyshev polynomial of degree $\ell$, with $T_\ell(\cos\vartheta) = \cos\ell\vartheta$ and $|T_\ell(-\cosh u)| = \cosh\ell u$. It is an even polynomial of degree $2\ell$, the filter of \citet{lin2020optimal}.}
+\begin{lem}\label{lem:ch12:filter}
+$R_\ell(0;\Delta) = 1$; $0\le R_\ell(x;\Delta)\le1$ for $|x|\le\Delta$; and $|R_\ell(x;\Delta)|\le2e^{-2\ell\Delta}$ for $\Delta\le|x|\le1$.
+\end{lem}
+\ona{\emph{Proof.} For $\Delta\le|x|\le1$ the argument of the numerator lies in $[-1,1]$, where $|T_\ell|\le1$. The argument of the denominator is $-\cosh u$ with $\cosh u = (1+\Delta^2)/(1-\Delta^2)$, that is, $u = \ln\frac{1+\Delta}{1-\Delta} = 2\,\mathrm{artanh}\,\Delta\ge2\Delta$, so that the denominator has the modulus $\cosh\ell u\ge\frac12e^{2\ell\Delta}$. For $|x|\le\Delta$ the argument of the numerator lies in $[-\cosh u,-1]$, where $T_\ell$ has the sign of the denominator and a smaller modulus. \qed}
+\begin{propn}[\citet{costa2022optimal}]\label{propn:ch12:dam}
+Let the walk prepare a state orthogonal to $\ket{1,b}$ at the distance $D\le\delta<1$ from $\ket{0,x}$, and apply $R_\ell(H_1;1/\kappa)$, with $2\ell$ queries. The application succeeds with probability at least $1-\delta^2$, and the error after it is at most $2e^{-2\ell/\kappa}\delta/\sqrt{1-\delta^2}$. Hence $\mathcal O(\kappa)$ walk steps and $\ell = \lceil\frac\kappa2\ln\frac2\epsilon\rceil$ reach the error $\epsilon$ with $\mathcal O(\kappa\log(1/\epsilon))$ queries in expectation.
+\end{propn}
+\ona{\emph{Proof.} Write the state as $\sqrt F\ket{0,x}+\sqrt{1-F}\ket r$, with $1-F = D^2\le\delta^2$ and $\ket r$ orthogonal to the null space of $H_1$, whose other eigenvalues have absolute values in $[1/\kappa,1]$. The filter leaves $\ket{0,x}$ unchanged and shrinks $\ket r$ to a vector of norm at most $2e^{-2\ell/\kappa}$, by Lemma~\ref{lem:ch12:filter}. The result has the squared norm at least $F$, which is the probability of success, and its normalised distance from $\ket{0,x}$ is at most $\sqrt{1-F}\,2e^{-2\ell/\kappa}/\sqrt F$. \qed}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item $R_\ell$ keeps the null space and shrinks the rest by $2e^{-2\ell/\kappa}$, with $2\ell$ queries.
+    \item Walk to a constant error in $\mathcal O(\kappa)$ steps, then filter: $\mathcal O(\kappa\log(1/\epsilon))$ queries.
+\end{itemize}}
+\end{frame}
+
+% the filter R_l(x; 1/10) for l = 10 (blue) and l = 30 (red), the band |x| < 1/kappa (grey), the bound 2 exp(-2) for
+% l = 10 (dashed), and the eigenvalues of H1 for the second example with kappa = 10 (ticks)
+\mode<all>{\gdef\filtfig#1{\begin{axis}[#1,width=\fiW,height=\fiH,scale only axis,clip mode=individual,xmin=-1,xmax=1,ymin=-0.35,ymax=1.08,xtick={-1,-0.5,0,0.5,1},ytick={0,0.5,1},xlabel={eigenvalue $x$ of $H_1$},ylabel={$R_\ell(x;0.1)$}]
+  \fill[gray!15] (axis cs:-0.1,-0.35) rectangle (axis cs:0.1,1.08);
+  \addplot[gray,densely dashed,domain=-1:1,samples=2] {0.2707};
+  \addplot[gray,densely dashed,domain=-1:1,samples=2] {-0.2707};
+  \addplot[blue!70!black,thick] table[x=x,y=R10] {figures/ch12/ad_filter.dat};
+  \addplot[red!75!black,thick] table[x=x,y=R30] {figures/ch12/ad_filter.dat};
+  \addplot[black,only marks,mark=|,mark size=3pt] table[x=lam,y expr=0] {figures/ch12/ad_filter_ev.dat};
+  \ona{\node[note,anchor=west] (r1) at (axis cs:1.2,1.0) {$R_\ell(0) = 1$: the null space of $H_1$, and\\with it $\ket{0,x}$, passes unchanged};
+  \draw[notearrow] (r1.west) to[bend right=15] (axis cs:0.03,1.0);
+  \node[note,anchor=west] (r2) at (axis cs:1.2,0.55) {inside the band $|x|<1/\kappa$ (grey) the filter\\rises to $1$; outside, $|R_{10}|\le2e^{-2} = 0.271$\\(dashed), and the maximum is $0.264$};
+  \draw[notearrow] (r2.west) to[bend right=10] (axis cs:0.5,0.27);
+  \node[note,anchor=west] (r3) at (axis cs:1.2,0.1) {$\ell = 30$ (red): at most $0.0049$ outside the\\band; three times the degree, an $e^4$ times\\smaller error};
+  \draw[notearrow] (r3.west) to[bend left=10] (axis cs:0.7,0.01);
+  \node[note,anchor=west] (r4) at (axis cs:1.2,-0.3) {the eigenvalues of $H_1$ (ticks): the closest\\to $0$ are $\pm0.118$, just outside the band};
+  \draw[notearrow] (r4.west) to[bend left=20] (axis cs:0.118,-0.04);}
+\end{axis}}}
+\begin{frame}\ft{The filter on the second example}
+\ona{Figure~\ref{fig:ch12:filter} shows the filter \eqref{eq:ch12:filter} with $\Delta = 1/\kappa = 0.1$ for $\ell = 10$ and $\ell = 30$, together with the eigenvalues of $H_1$ for the second example with $\kappa = 10$. The filter equals $1$ at $x = 0$, rises to $1$ across the band $|x|<0.1$, and outside it stays below $0.264$ for $\ell = 10$, against the bound $2e^{-2} = 0.271$ of Lemma~\ref{lem:ch12:filter}, and below $0.0049$ for $\ell = 30$, against $2e^{-6} = 0.0050$. The eigenvalues of $H_1$ nearest to $0$ are $\pm0.118$, just outside the band: the filter needs a degree of the order of $\kappa$ to separate them from $0$.}
+\ona{\gdef\fiW{0.42\linewidth}\gdef\fiH{0.3\linewidth}}\onp{\gdef\fiW{4.6cm}\gdef\fiH{4.0cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\filtfig{}\end{tikzpicture}
+\caption{The filter $R_\ell(x;0.1)$ for $\ell = 10$ (blue) and $\ell = 30$ (red), the band $|x|<0.1$ (grey), the bound $\pm2e^{-2}$ for $\ell = 10$ (dashed), and the eigenvalues of $H_1$ for the second example with $\kappa = 10$ (ticks).}\label{fig:ch12:filter}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\filtfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item $R_\ell(0) = 1$: the null space passes unchanged.
+    \item $\ell = 10$ (blue): at most $0.264$ outside the band, against the bound $0.271$ (dashed).
+    \item $\ell = 30$ (red): at most $0.0049$.
+    \item The eigenvalues of $H_1$ (ticks): $\pm0.118$ nearest to $0$.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+% the second example with kappa = 10: the gap of H(f) (black) and its bound 1 - f + f/kappa (dashed), against f, and above
+% them the points of four discretisations of the path: the randomization method, the walk, the discretised AQC(1.5)
+% schedule of depth 8, and the optimised QAOA of depth 8 (f_k = gamma_k / (beta_k + gamma_k))
+\mode<all>{\gdef\discfig#1{\begin{axis}[#1,width=\diW,height=\diH,scale only axis,clip mode=individual,ymode=log,xmin=0,xmax=1,ymin=0.08,ymax=20,ytick={0.1,0.2,0.5,1,1.6,3.2,6.4,12.8},yticklabels={$0.1$,$0.2$,$0.5$,$1$,{\color{orange!80!black}randomization},{\color{green!50!black}walk},{\color{blue!70!black}AQC($1.5$)},{\color{violet}QAOA}},yticklabel style={font=\scriptsize},xlabel={position $f$ on the path},ylabel={gap}]
+  \addplot[black,thick] table[x=f,y=gap] {figures/ch12/ad_gap.dat};
+  \addplot[black,densely dashed] table[x=f,y=bound] {figures/ch12/ad_gap.dat};
+  \addplot[orange!80!black,only marks,mark=|,mark size=2.5pt,restrict expr to domain={\thisrow{row}}{1:1}] table[x=f,y expr=1.6] {figures/ch12/ad_ticks.dat};
+  \addplot[green!50!black,only marks,mark=|,mark size=2.5pt,restrict expr to domain={\thisrow{row}}{2:2}] table[x=f,y expr=3.2] {figures/ch12/ad_ticks.dat};
+  \addplot[blue!70!black,only marks,mark=|,mark size=2.5pt,restrict expr to domain={\thisrow{row}}{3:3}] table[x=f,y expr=6.4] {figures/ch12/ad_ticks.dat};
+  \addplot[violet,only marks,mark=|,mark size=2.5pt,restrict expr to domain={\thisrow{row}}{4:4}] table[x=f,y expr=12.8] {figures/ch12/ad_ticks.dat};
+  \ona{\node[note,anchor=west] (d1) at (axis cs:1.12,12) {each layer of the optimised QAOA of depth $8$,\\$e^{-i\gamma_kH_1}e^{-i\beta_kH_0}$, acts as $H(f_k)$ with\\$f_k = \gamma_k/(\beta_k+\gamma_k)$: from $0.48$ to $0.99$, beyond\\the discretised AQC($1.5$) schedule of depth $8$};
+  \draw[notearrow] (d1.west) to[bend right=10] (axis cs:0.95,12.8);
+  \draw[notearrow] (d1.west) to[bend left=10] (axis cs:0.97,6.4);
+  \node[note,anchor=west] (d2) at (axis cs:1.12,4.2) {the walk: $154$ steps of AQC($1.5$) for the error\\$0.01$; half of them lie beyond $f = 0.853$};
+  \draw[notearrow] (d2.west) to[bend right=10] (axis cs:0.97,3.3);
+  \node[note,anchor=west] (d3) at (axis cs:1.12,1.3) {randomization: $q = 49$ points, equally spaced in\\the bound $\ln\kappa$ on the length; half lie beyond\\$f = 0.768$};
+  \draw[notearrow] (d3.west) to[bend right=10] (axis cs:0.9,1.62);
+  \node[note,anchor=west] (d4) at (axis cs:1.12,0.35) {the gap of $H(f)$ (black), from $1$ to $0.118$, and\\its bound $1-f+f/\kappa$ (dashed), to $0.1$};
+  \draw[notearrow] (d4.west) to[bend left=10] (axis cs:0.7,0.42);
+  \node[note,anchor=west] (d5) at (axis cs:1.12,0.11) {where the gap is smallest, every method\\puts most of its steps};
+  \draw[notearrow] (d5.west) to[bend left=15] (axis cs:0.98,0.125);}
+\end{axis}}}
+\begin{frame}\ft{Four discretisations of one path}
+\ona{Figure~\ref{fig:ch12:disc} places the steps of four methods on the path of the second example with $\kappa = 10$, together with its gap. The randomization method with $q = 49$ points reaches the error $0.01$; its points are equally spaced in the bound on the length, and half of them lie beyond $f = 0.768$. The walk reaches the error $0.01$ in $154$ steps of the AQC($1.5$) schedule, half of them beyond $f = 0.853$. The discretised AQC($1.5$) schedule of depth $8$ of Figure~\ref{fig:ch12:qaoa} has its layers at $f(s_k)$, from $0.249$ to $0.990$; each layer of the optimised QAOA acts approximately as $H(f_k)$ with $f_k = \gamma_k/(\beta_k+\gamma_k)$, from $0.48$ to $0.99$. All four concentrate their steps where the gap is small, and the variational angles push them further towards $f = 1$ than the schedule they started from.}
+\ona{\gdef\diW{0.36\linewidth}\gdef\diH{0.38\linewidth}}\onp{\gdef\diW{3.7cm}\gdef\diH{4.4cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\discfig{}\end{tikzpicture}
+\caption{The second example with $\kappa = 10$: the gap of $H(f)$ (black) and its bound $1-f+f/\kappa$ (dashed) against the position $f$ on the path, and the steps of four discretisations: the randomization method and the walk, each for the error $0.01$; the discretised AQC($1.5$) schedule of depth $8$; and the optimised QAOA of depth $8$, at $f_k = \gamma_k/(\beta_k+\gamma_k)$.}\label{fig:ch12:disc}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\discfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item The gap of $H(f)$ (black), from $1$ to $0.118$; its bound (dashed).
+    \item Randomization, $q = 49$: half of the points beyond $f = 0.768$.
+    \item Walk, $154$ steps: half beyond $f = 0.853$.
+    \item AQC($1.5$), $8$ layers: $f(s_k)$ from $0.25$ to $0.99$.
+    \item QAOA, $8$ layers: $f_k = \gamma_k/(\beta_k+\gamma_k)$ from $0.48$ to $0.99$.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\section{Kernel reflection}\label{sec:ch12:kr}
+
+\begin{frame}\ft{An augmented system}
+\onp{\footnotesize}
+\ona{The adiabatic methods spend most of their analysis on one task: preparing a state with a constant overlap with $\ket x$, which filtering then refines. \citet{dalzell2024shortcut} replaces that task by a single reflection, at the price of having to know $\|x\|$. Add one coordinate, with the unit vector $e_N$, and for $t\in[1,\kappa]$ let}
+\begin{equation}\label{eq:ch12:aug}
+    A_t = \begin{pmatrix}A&0\\0&1/t\end{pmatrix},\qquad b' = \frac1{\sqrt2}\begin{pmatrix}b\\1\end{pmatrix},\qquad x_t = \frac1{\sqrt2}\begin{pmatrix}x\\t\end{pmatrix},
+\end{equation}
+\ona{so that $A_tx_t = b'$, and the singular values of $A_t$ still lie in $[1/\kappa,1]$. In the plane spanned by $\ket x$ and $\ket{e_N}$, the normalised solution is $\ket{x_t} = \sin\theta_t\ket x+\cos\theta_t\ket{e_N}$, and}
+\begin{equation}\label{eq:ch12:thetat}
+    \theta_t = \arctan\frac{\|x\|}t,\qquad\ket{e_N} = \cos\theta_t\ket{x_t}+\sin\theta_t\ket{y_t},\qquad\ket{y_t} = -\cos\theta_t\ket x+\sin\theta_t\ket{e_N}.
+\end{equation}
+\ona{The start $\ket{e_N}$ is orthogonal to the solution $\ket x$, and easy to prepare. Reflecting it about $\ket{x_t}$ gives $2\cos\theta_t\ket{x_t}-\ket{e_N} = \sin2\theta_t\ket x+\cos2\theta_t\ket{e_N}$, which is $\ket x$ when $t = \|x\|$ and $\theta_t = \pi/4$.}
+\onp{\begin{itemize}\setlength\itemsep{0.3em}
+    \item One more coordinate, with the entry $1/t$: the solution $x_t$ lies in the plane of $x$ and $e_N$.
+    \item The angle from $e_N$ to $x_t$ is $\theta_t = \arctan(\|x\|/t)$, which is $\pi/4$ at $t = \|x\|$.
+    \item Reflecting $e_N$ about $x_t$ then gives $x$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Kernel reflection}
+\onp{\footnotesize}
+\ona{The reflection is carried out with the matrix $G_t = Q_{b'}A_t$, $Q_{b'} = \one-\ket{b'}\!\bra{b'}$, which has the kernel spanned by $\ket{x_t}$ and, by the argument of Proposition~\ref{propn:ch12:path} with $A_t$ in place of $A(f)$, all other singular values in $[1/\kappa,1]$. The quantum singular value transformation \citep{gilyen2019quantum} applies an even polynomial $p$ of degree $2\ell$, with $|p|\le1$ on $[0,1]$, to the singular values of $G_t$, keeping the right singular vectors, with $\ell$ queries to a block encoding of $G_t$ and $\ell$ to its inverse; each makes one query to $U_A$. \emph{Kernel reflection} uses}
+\begin{equation}\label{eq:ch12:krpoly}
+    p(\sigma) = \frac{2R_\ell(\sigma;1/\kappa)-1+\eta}{1+\eta},\qquad\ell = \Big\lceil\frac\kappa2\ln\frac2\eta\Big\rceil,
+\end{equation}
+\ona{for which $p(0) = 1$ and, by Lemma~\ref{lem:ch12:filter}, $-1\le p(\sigma)\le-1+\frac{4\eta}{1+\eta}$ for $1/\kappa\le\sigma\le1$: it fixes the kernel and nearly negates its complement.}
+\begin{propn}[\citet{dalzell2024shortcut}]\label{propn:ch12:kr}
+Prepare $\ket{e_N}$, apply kernel reflection, and measure whether the state lies in the span of $e_0,\dots,e_{N-1}$. This succeeds with probability at least $\big(\frac{1-\eta}{1+\eta}\big)^2\sin^22\theta_t$, and then returns a state at the distance at most $\eta/((1-\eta)\cos\theta_t)$ from $\ket x$, with $2\ell$ queries.
+\end{propn}
+\ona{\emph{Proof.} Write $p(\sigma)+1 = c+d(\sigma)$, with $c = 2\eta/(1+\eta)$ and $|d(\sigma)|\le2\eta/(1+\eta)$ on $[1/\kappa,1]$. The vector $\ket{y_t}$ is orthogonal to the kernel, so that $p(G_t)\ket{y_t} = -(1-c)\ket{y_t}+\ket w$ with $\|w\|\le2\eta/(1+\eta)$ and $\ket w$ orthogonal to $\ket{x_t}$. Split $\ket w = \omega\ket{y_t}+\ket{w_\perp}$, where $\ket{w_\perp}$ is orthogonal to the plane. The state after the reflection is $\cos\theta_t\ket{x_t}-(1-c')\sin\theta_t\ket{y_t}+\sin\theta_t\ket{w_\perp}$, with $c' = c+\omega\in[0,4\eta/(1+\eta)]$. Expanding $\ket{x_t}$ and $\ket{y_t}$ in $\ket x$ and $\ket{e_N}$ and removing $\ket{e_N}$ leaves $(1-c'/2)\sin2\theta_t\ket x+\sin\theta_t\ket{w_\perp}$. Its squared norm, the probability of success, is at least $(1-2\eta/(1+\eta))^2\sin^22\theta_t$, and the sine of its angle to $\ket x$ is at most $\sin\theta_t\|w_\perp\|/((1-c'/2)\sin2\theta_t)\le\eta/((1-\eta)\cos\theta_t)$. \qed}
+
+\ona{With $t = \|x\|$, $\cos\theta_t = 1/\sqrt2$ and the success probability tends to one; the choice $\eta\approx\epsilon/\sqrt2$ gives the error $\epsilon$ with $(1+\mathcal O(\epsilon))\,\kappa\ln(2\sqrt2/\epsilon)$ queries \citep{dalzell2024shortcut}. No adiabatic theorem is needed: the analysis is the geometry of one plane and the bound of Lemma~\ref{lem:ch12:filter}.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item $p$ fixes the kernel $\ket{x_t}$ of $G_t$ and nearly negates the rest: a reflection about $\ket{x_t}$.
+    \item With $t = \|x\|$: about $\kappa\ln(2\sqrt2/\epsilon)$ queries, and success with probability near one.
+\end{itemize}}
+\end{frame}
+
+% kernel reflection in the plane of |x> (horizontal) and |e_N> (vertical): the start |e_N>, the solution |x_t> of the augmented
+% system at the angle theta_t from |e_N>, its reflection cos 2 theta |e_N> + sin 2 theta |x>, and the projection onto |x>;
+% t = |x| (solid, theta = 45 degrees) and t = 2|x| (dashed, theta = 26.57 degrees)
+\mode<all>{\gdef\krfig{%
+  \draw[gray!60] (3,0) arc[start angle=0,end angle=90,radius=3];
+  \draw[->,gray] (-2.4,0) -- (3.6,0) node[right,font=\scriptsize,black] {$\ket x$};
+  \draw[->,gray] (0,-0.3) -- (0,3.6);
+  \draw[->,very thick,black] (0,0) -- (0,3) node[above left,font=\scriptsize] {$\ket{e_N}$};
+  \draw[->,very thick,blue!70!black] (0,0) -- (2.1213,2.1213) node[above right,font=\scriptsize] {$\ket{x_t}$};
+  \draw[->,thick,blue!70!black] (0,0) -- (-2.1213,2.1213) node[above left,font=\scriptsize] {$\ket{y_t}$};
+  \draw[->,very thick,red!75!black] (0,0) -- (2.97,0);
+  \draw[blue!70!black] (0,0.9) arc[start angle=90,end angle=45,radius=0.9];
+  \node[font=\scriptsize,blue!70!black] at (0.32,1.12) {$\theta_t$};
+  \draw[->,densely dashed,thick,blue!50] (0,0) -- (1.3416,2.6833);
+  \draw[->,densely dashed,thick,red!60] (0,0) -- (2.4,1.8);
+  \draw[densely dotted,red!60] (2.4,1.8) -- (2.4,0);
+  \fill[red!60] (2.4,0) circle (1.5pt);
+  \draw[densely dotted,gray] (0,3) -- (2.97,0);
+  \ona{\node[note,anchor=south west] (k1) at (-3.6,3.3) {the start $\ket{e_N}$, orthogonal\\to the solution};
+  \draw[notearrow] (k1.south east) to[bend left=15] (-0.08,2.9);
+  \node[note,anchor=west] (k2) at (4.1,3.75) {the solution $\ket{x_t}$ of the augmented system,\\at $\theta_t = \arctan(\|x\|/t)$ from $\ket{e_N}$: $45^\circ$\\when $t = \|x\|$};
+  \draw[notearrow] (k2.west) to[bend right=10] (2.0,2.1);
+  \node[note,anchor=west] (k3) at (4.1,2.2) {with $t = 2\|x\|$ (dashed), $\theta_t = 26.6^\circ$: the\\reflection lands at $2\theta_t = 53.1^\circ$ from $\ket{e_N}$,\\and the projection on $\ket x$ succeeds with\\probability $\sin^22\theta_t = 0.64$};
+  \draw[notearrow] (k3.west) to[bend right=10] (2.42,1.75);
+  \node[note,anchor=west] (k4) at (4.1,0.85) {kernel reflection about $\ket{x_t}$: $\ket{e_N}\mapsto$\\$\cos2\theta_t\ket{e_N}+\sin2\theta_t\ket x$, here $\ket x$ itself (red)};
+  \draw[notearrow] (k4.west) to[bend left=10] (2.8,0.05);
+  \node[note,anchor=north west] (k5) at (-3.6,-0.4) {$\ket{y_t}$, orthogonal to $\ket{x_t}$ in the plane: the\\polynomial multiplies it by nearly $-1$; what it\\misses leaves the plane, and is the only error\\after the projection};
+  \draw[notearrow] ([xshift=1.2cm]k5.north west) to[bend left=15] (-1.7,1.6);
+  \node[note,anchor=west] (k6) at (4.1,-0.4) {measuring $\one-\ket{e_N}\!\bra{e_N}$ removes the\\component along $\ket{e_N}$};
+  \draw[notearrow] (k6.west) to[bend left=15] (2.45,-0.06);}}}
+\begin{frame}\ft{Kernel reflection in the plane}
+\ona{Figure~\ref{fig:ch12:kr} draws Proposition~\ref{propn:ch12:kr} in the plane of $\ket x$ and $\ket{e_N}$. With $t = \|x\|$ the solution $\ket{x_t}$ of the augmented system bisects the right angle, and the reflection of $\ket{e_N}$ about it is $\ket x$. With $t = 2\|x\|$, $\theta_t = 26.6^\circ$, the reflection lands at $53.1^\circ$ from $\ket{e_N}$, and the projection succeeds with the probability $\sin^22\theta_t = 0.64$. On the second example with $\kappa = 10$ and $\eta = 0.01/\sqrt2$, that is $58$ queries, the simulated success probabilities are $0.987$ for $t = \|x\|$ and $0.626$ for $t = 2\|x\|$, with the errors $0.0073$ and $0.0042$.}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}[scale=0.8]\krfig\end{tikzpicture}
+\caption{Kernel reflection in the plane of $\ket x$ (horizontal) and $\ket{e_N}$ (vertical): the start $\ket{e_N}$, the solution $\ket{x_t}$ of the augmented system and the orthogonal $\ket{y_t}$, for $t = \|x\|$ (solid) and $t = 2\|x\|$ (dashed); the reflection of $\ket{e_N}$ about $\ket{x_t}$ and its projection onto $\ket x$ (red).}\label{fig:ch12:kr}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}[scale=0.62]\krfig\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item $t = \|x\|$: $\ket{x_t}$ at $45^\circ$, and the reflection of $\ket{e_N}$ is $\ket x$ (red).
+    \item $t = 2\|x\|$ (dashed): $\theta_t = 26.6^\circ$; success $\sin^22\theta_t = 0.64$.
+    \item Simulated, $\kappa = 10$, $58$ queries: $0.987$ and $0.626$.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\begin{frame}\ft{Estimating the norm}
+\onp{\footnotesize}
+\ona{The success probability in Proposition~\ref{propn:ch12:kr} is $\sin^22\theta_t = 4r^2/(1+r^2)^2$, with $r = t/\|x\|$: it is $1$ at $r = 1$, and at least $16/25$ for $\frac12\le r\le2$. An estimate of $\|x\|\in[1,\kappa]$ within a factor two therefore suffices, and \citet{dalzell2024shortcut} gives three ways to find one, none of which needs the adiabatic theorem.}
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item Exhaustive search over $t\in\{1,2,4,\dots\}$: $\mathcal O(\log\kappa)$ candidates, each tested by repeated kernel reflections, with $\mathcal O(\kappa\log(\kappa)\log\log\kappa)$ queries.
+    \item Binary search with \emph{kernel projection}, the polynomial $R_\ell$ itself, which succeeds with probability $\cos^2\theta_t = r^2/(1+r^2)$, increasing in $t$ and equal to $\frac12$ at $t = \|x\|$: $\mathcal O(\kappa\log\log(\kappa)\log\log\log\kappa)$ queries.
+    \item A sequence of systems with the matrices $\bar A_\sigma = \big(\sqrt{1-g^2}A\ \ g\one\big)$, $g^2 = (\sigma^2\kappa^2-1)/(\kappa^2-1)$, for $\sigma = 1,\frac12,\frac14,\dots,\frac1\kappa$: their singular values lie in $[\sigma,1]$, the least-norm solutions have the norms $1$ at $\sigma = 1$ and $\|x\|$ at $\sigma = 1/\kappa$, and the norm grows by at most the factor $2$ at each step. Each estimate locates the next within a factor four, and the steps cost $\mathcal O(2^j(1+\log_2\kappa-j))$ queries, $\mathcal O(\kappa)$ in total.
+\end{itemize}
+\ona{The last search borrows the path of the adiabatic methods, but follows only one number along it. With it, the whole solver makes at most $56\kappa+1.05\kappa\ln(1/\epsilon)+o(\kappa)$ queries in expectation \citep{dalzell2024shortcut}. The analysis rests on the plane geometry above, on Lemma~\ref{lem:ch12:filter}, and on Hoeffding's inequality for the searches.}
+\end{frame}
+
+% the success probability against t/|x| for the second example with kappa = 10: kernel reflection, sin^2(2 theta_t) (black)
+% and simulated with eta = 0.01/sqrt 2 (blue marks), and kernel projection, cos^2(theta_t) (green)
+\mode<all>{\gdef\normfig#1{\begin{axis}[#1,width=\noW,height=\noH,scale only axis,clip mode=individual,xmode=log,xmin=0.19,xmax=2.05,ymin=0,ymax=1.05,xtick={0.25,0.5,1,2},xticklabels={$\frac14$,$\frac12$,$1$,$2$},xlabel={$t/\|x\|$},ylabel={success probability}]
+  \addplot[black,thick] table[x=r,y=theory] {figures/ch12/ad_kr.dat};
+  \addplot[green!50!black,thick] table[x=r,y=kp] {figures/ch12/ad_kr.dat};
+  \addplot[blue!70!black,only marks,mark=*,mark size=1.1pt] table[x=r,y=kr] {figures/ch12/ad_kr.dat};
+  \addplot[gray,densely dashed] coordinates {(0.5,0) (0.5,0.64) (2,0.64) (2,0)};
+  \ona{\node[note,anchor=west] (n1) at (axis cs:2.6,0.98) {kernel reflection succeeds with probability\\$\sin^22\theta_t = 4r^2/(1+r^2)^2$ (black), $1$ at\\$t = \|x\|$};
+  \draw[notearrow] (n1.west) to[bend right=15] (axis cs:1.05,0.995);
+  \node[note,anchor=west] (n2) at (axis cs:2.6,0.66) {a factor two off, still $0.64$ (dashed): an\\estimate within a factor two suffices};
+  \draw[notearrow] (n2.west) to[bend right=10] (axis cs:1.95,0.64);
+  \node[note,anchor=west] (n3) at (axis cs:2.6,0.4) {simulated with $\eta = 0.01/\sqrt2$ (blue): $0.987$\\at $t = \|x\|$, slightly below, by the factor\\$((1-\eta)/(1+\eta))^2$};
+  \draw[notearrow] (n3.west) to[bend left=10] (axis cs:0.62,0.79);
+  \node[note,anchor=west] (n4) at (axis cs:2.6,0.12) {kernel projection (green) succeeds with\\$\cos^2\theta_t = r^2/(1+r^2)$, increasing in $t$ and $\frac12$\\at $t = \|x\|$: the test of a binary search};
+  \draw[notearrow] (n4.west) to[bend left=10] (axis cs:1.0,0.5);}
+\end{axis}}}
+\begin{frame}\ft{The success probability against the estimate}
+\ona{Figure~\ref{fig:ch12:norm} plots the two success probabilities against $r = t/\|x\|$ on the second example with $\kappa = 10$, where $\|x\| = 5.079$, for the estimates $t\in[1,10]$ allowed by $1\le\|x\|\le\kappa$. Kernel reflection is most likely to succeed at $t = \|x\|$, and the simulated probabilities, with $\eta = 0.01/\sqrt2$, lie just below $\sin^22\theta_t$; kernel projection succeeds with a probability that increases with $t$, which tells a search whether $t$ is too small or too large.}
+\ona{\gdef\noW{0.4\linewidth}\gdef\noH{0.3\linewidth}}\onp{\gdef\noW{4.6cm}\gdef\noH{4.0cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\normfig{}\end{tikzpicture}
+\caption{The success probability against $t/\|x\|$ for the second example with $\kappa = 10$: kernel reflection, $\sin^22\theta_t$ (black) and simulated with $\eta = 0.01/\sqrt2$ (blue), and kernel projection, $\cos^2\theta_t$ (green).}\label{fig:ch12:norm}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\normfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item Kernel reflection (black): $\sin^22\theta_t$, $1$ at $t = \|x\|$, $0.64$ a factor two off.
+    \item Simulated (blue): $0.987$ at $t = \|x\|$.
+    \item Kernel projection (green): $\cos^2\theta_t$, increasing, $\frac12$ at $t = \|x\|$.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\section{The methods compared}\label{sec:ch12:compare}
+
+\begin{frame}\ft{How the methods are compared}
+\onp{\footnotesize}
+\ona{We run every method of Sections~\ref{sec:ch12:adiabatic}--\ref{sec:ch12:kr} on the second example \eqref{eq:ch12:example2}, for $\kappa = 2,4,\dots,128$, and count what each needs to reach the trace distance $0.1$ from the solution, which for a pure state is the fidelity $0.99$ used by \citet{an2022quantum}. The units differ, and must be read with care.}
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item For the evolutions, the runtime $T$; as $\|H(f)\|\le1$, a simulation of the time $T$ makes at least of the order of $T$ queries. We report the least $T$ on a grid of ratio $1.04$ from which the error stays below the target up to $1.3\,T$, so that a lucky dip of the error does not count.
+    \item For the randomization method, the expected total time with the least $q$; its output is a mixture, whose trace distance we compute exactly by averaging over the random times.
+    \item For QAOA, the least total time $\sum_k(\beta_k+\gamma_k)$ found by SLSQP at the depths $8$, $16$ and $24$, from eight discretised schedules and from the minimiser of $\braket{H_1^2}$ found by BFGS, if its angles are nonnegative: the best found, not certified, and without the cost of the optimisation.
+    \item For the walk, the number of steps; with filtering, the expected number of queries $(T_w+2\ell)/p$, the walk run to a constant error $\delta$, chosen best among $0.5, 0.3, 0.2,\dots$, and $\ell$ from Proposition~\ref{propn:ch12:dam}; for kernel reflection, $2\ell/p$ with the exact norm and $\eta = \epsilon/\sqrt2$.
+\end{itemize}
+\ona{All evolutions are computed exactly, with the exponentials of $H(f)$ at the midpoints of steps of length at most $0.2$. For reference, conjugate gradients run on the same family with $n = 10$, that is $N = 1024$, and count products with $A$, each of which costs of the order of $N\log N$ operations here, by the fast Walsh--Hadamard transform.}
+\end{frame}
+
+% the cost to reach the error 0.1 on the second example, against kappa: the time of the linear schedule (black), AQC(1.5)
+% (blue), AQC(exp) (red), the randomization method (orange) and QAOA (violet); the queries of the walk, with filtering
+% where it pays (green), and of kernel reflection (teal); products of conjugate gradients, n = 10 (grey)
+\mode<all>{\gdef\costfig#1{\begin{axis}[#1,width=\coW,height=\coH,scale only axis,clip mode=individual,xmode=log,ymode=log,xmin=1.6,xmax=160,ymin=1,ymax=3e4,xtick={2,4,8,16,32,64,128},xticklabels={$2$,$4$,$8$,$16$,$32$,$64$,$128$},xlabel={condition number $\kappa$},ylabel={time or queries to the error $0.1$}]
+  \addplot[gray,thick,mark=square*,mark size=1.1pt] table[x=kappa,y=cg] {figures/ch12/ad_kappa.dat};
+  \addplot[black,thick,mark=*,mark size=1.2pt,unbounded coords=discard] table[x=kappa,y=van] {figures/ch12/ad_kappa.dat};
+  \addplot[red!75!black,thick,mark=*,mark size=1.2pt] table[x=kappa,y=exp] {figures/ch12/ad_kappa.dat};
+  \addplot[blue!70!black,thick,mark=*,mark size=1.2pt] table[x=kappa,y=p15] {figures/ch12/ad_kappa.dat};
+  \addplot[orange!80!black,thick,mark=triangle*,mark size=1.6pt] table[x=kappa,y=rm] {figures/ch12/ad_kappa.dat};
+  \addplot[green!50!black,thick,mark=diamond*,mark size=1.7pt] table[x=kappa,y=dam] {figures/ch12/ad_kappa.dat};
+  \addplot[teal,thick,mark=square*,mark size=1.1pt] table[x=kappa,y=kr] {figures/ch12/ad_kappa.dat};
+  \addplot[violet,thick,mark=pentagon*,mark size=1.5pt] table[x=kappa,y=qaoa] {figures/ch12/ad_kappa.dat};
+  \ona{\node[note,anchor=west] (k1) at (axis cs:260,1.4e4) {the linear schedule (black): the time grows\\as $\kappa^{1.98}$, to $4661$ at $\kappa = 64$};
+  \draw[notearrow] (k1.west) to[bend right=15] (axis cs:70,4661);
+  \node[note,anchor=west] (k2) at (axis cs:260,3.3e3) {AQC(exp) (red): $\kappa^{1.26}$, $17.2\kappa$ at $\kappa = 128$;\\randomization (orange): $\kappa^{1.17}$, $10.6\kappa$};
+  \draw[notearrow] (k2.west) to[bend right=10] (axis cs:135,2207);
+  \draw[notearrow] (k2.west) to[bend left=10] (axis cs:135,1362);
+  \node[note,anchor=west] (k3) at (axis cs:260,6.5e2) {kernel reflection (teal), $3.8\kappa$ queries, and\\AQC($1.5$) (blue), the time $3.1\kappa$: both with\\the slope $1.0$};
+  \draw[notearrow] (k3.west) to[bend right=10] (axis cs:135,491);
+  \draw[notearrow] (k3.west) to[bend left=10] (axis cs:135,396);
+  \node[note,anchor=west] (k4) at (axis cs:260,1.5e2) {the walk (green): $2.3\kappa$ steps, the slope $1.03$;\\at the error $0.1$ filtering does not pay};
+  \draw[notearrow] (k4.west) to[bend left=10] (axis cs:135,289);
+  \node[note,anchor=west] (k5) at (axis cs:260,32) {QAOA (violet): the least time found, $1.5\kappa$,\\without the cost of the optimisation};
+  \draw[notearrow] (k5.west) to[bend left=15] (axis cs:135,188);
+  \node[note,anchor=west] (k6) at (axis cs:260,6) {conjugate gradients on $1024$ unknowns\\(grey): from $2$ to $14$ products};
+  \draw[notearrow] (k6.west) to[bend left=10] (axis cs:135,14);}
+\end{axis}}}
+\begin{frame}\ft{Cost against the condition number}
+\ona{Figure~\ref{fig:ch12:cost} shows the cost of reaching the trace distance $0.1$ on the second example as $\kappa$ grows from $2$ to $128$. Fitted for $\kappa\ge8$, the time of the linear schedule grows as $\kappa^{1.98}$, to $4661$ at $\kappa = 64$, as Proposition~\ref{propn:ch12:vanilla} predicts. That of AQC($1.5$) grows as $\kappa^{1.00}$, to $396 = 3.1\kappa$ at $\kappa = 128$, as Proposition~\ref{propn:ch12:aqcp} predicts; that of the randomization method as $\kappa^{1.17}$, to $1362 = 10.6\kappa$, in line with $\kappa\log\kappa$; and that of AQC(exp) as $\kappa^{1.26}$, to $2207 = 17.2\kappa$, the slowest of the adapted schedules at this moderate precision. The walk needs $289 = 2.26\kappa$ steps at $\kappa = 128$, with the slope $1.03$; at the error $0.1$ filtering does not pay, and the best choice is to walk the whole way. Kernel reflection with the exact norm makes $428$ queries at $\kappa = 128$ and succeeds with probability $0.871$, that is $3.84\kappa$ in expectation, with the slope $0.99$. QAOA reaches the error with the least total time found, $188 = 1.47\kappa$ at $\kappa = 128$, below every schedule; the cost of finding its angles is not counted. Conjugate gradients on $1024$ unknowns need between $2$ and $14$ products.}
+\ona{\gdef\coW{0.42\linewidth}\gdef\coH{0.36\linewidth}}\onp{\gdef\coW{4.6cm}\gdef\coH{4.4cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\costfig{}\end{tikzpicture}
+\caption{The cost of reaching the trace distance $0.1$ on the second example, against the condition number: the time of the linear schedule (black), of AQC($1.5$) (blue), of AQC(exp) (red), of the randomization method (orange) and of QAOA (violet); the queries of the walk, with filtering where it pays (green), and of kernel reflection (teal); and the products of conjugate gradients on the same family with $n = 10$ (grey).}\label{fig:ch12:cost}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\costfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.25em}
+    \item The linear schedule (black): $\kappa^{1.98}$; AQC(exp) (red): $\kappa^{1.26}$; randomization (orange): $\kappa^{1.17}$.
+    \item At $\kappa = 128$: the walk (green) $2.3\kappa$ steps, AQC($1.5$) (blue) the time $3.1\kappa$, kernel reflection (teal) $3.8\kappa$ queries.
+    \item QAOA (violet): $1.5\kappa$, without the optimisation.
+    \item Conjugate gradients, $N = 1024$ (grey): at most $14$ products.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+% the cost against 1/eps on the second example with kappa = 10: AQC(1.5) (blue), AQC(exp) (red), the randomization
+% method (orange) and QAOA (violet), in time; the walk with filtering (green) and kernel reflection (teal), in queries
+\mode<all>{\gdef\epsfig#1{\begin{axis}[#1,width=\epW,height=\epH,scale only axis,clip mode=individual,xmode=log,ymode=log,xmin=6,xmax=2e6,ymin=8,ymax=2e4,xtick={10,1e2,1e3,1e4,1e5,1e6},xlabel={$1/\epsilon$},ylabel={time or queries to the error $\epsilon$}]
+  \addplot[blue!70!black,thick,mark=*,mark size=1.2pt,unbounded coords=discard] table[x=inveps,y=p15] {figures/ch12/ad_eps.dat};
+  \addplot[red!75!black,thick,mark=*,mark size=1.2pt,unbounded coords=discard] table[x=inveps,y=exp] {figures/ch12/ad_eps.dat};
+  \addplot[orange!80!black,thick,mark=triangle*,mark size=1.6pt,unbounded coords=discard] table[x=inveps,y=rm] {figures/ch12/ad_eps.dat};
+  \addplot[violet,thick,mark=pentagon*,mark size=1.5pt,unbounded coords=discard] table[x=inveps,y=qaoa] {figures/ch12/ad_eps.dat};
+  \addplot[green!50!black,thick,mark=diamond*,mark size=1.7pt] table[x=inveps,y=dam] {figures/ch12/ad_eps.dat};
+  \addplot[teal,thick,mark=square*,mark size=1.1pt] table[x=inveps,y=kr] {figures/ch12/ad_eps.dat};
+  \ona{\node[note,anchor=west] (p1) at (axis cs:7e6,1.2e4) {AQC($1.5$) (blue) and randomization (orange):\\the time grows as $1/\epsilon$, to $3227$ and $6007$\\at $\epsilon = 10^{-3}$};
+  \draw[notearrow] (p1.west) to[bend right=10] (axis cs:1100,6007);
+  \draw[notearrow] (p1.west) to[bend right=20] (axis cs:1100,3227);
+  \node[note,anchor=west] (p2) at (axis cs:7e6,1.6e3) {AQC(exp) (red): from $88$ to $457$, slower than\\any power; it overtakes AQC($1.5$) near $0.01$};
+  \draw[notearrow] (p2.west) to[bend left=10] (axis cs:1100,457);
+  \node[note,anchor=west] (p3) at (axis cs:7e6,2.8e2) {the walk to $0.2$ in $12$ steps, then the filter\\(green): about $\kappa\ln10 = 23$ queries for each\\factor ten, $152.6$ at $10^{-6}$};
+  \draw[notearrow] (p3.west) to[bend right=10] (axis cs:1.1e6,152.6);
+  \node[note,anchor=west] (p4) at (axis cs:7e6,62) {kernel reflection (teal): nearly the same,\\$126.0$ at $10^{-5}$ and $150.0$ at $10^{-6}$};
+  \draw[notearrow] (p4.west) to[bend left=10] (axis cs:1e5,126);
+  \node[note,anchor=west] (p5) at (axis cs:7e6,16) {QAOA (violet): from $15.2$ to $49.6$, the least\\time found; at $\epsilon = 10^{-3}$, the depth-$8$ angles\\of the figure on the variational angles};
+  \draw[notearrow] (p5.west) to[bend left=10] (axis cs:1100,49.55);}
+\end{axis}}}
+\begin{frame}\ft{Cost against the precision}
+\ona{Figure~\ref{fig:ch12:eps} fixes $\kappa = 10$ and lowers the error from $0.1$ to $10^{-6}$. The times of AQC($1.5$) and of the randomization method grow as $1/\epsilon$, from $31$ and $77$ at $\epsilon = 0.1$ to $3227$ and $6007$ at $\epsilon = 10^{-3}$, as Propositions~\ref{propn:ch12:aqcp} and~\ref{propn:ch12:rm} predict. That of AQC(exp) grows from $88$ to $457$, more slowly than any power of $1/\epsilon$, and overtakes AQC($1.5$) near $\epsilon = 0.01$, as Theorem~\ref{thm:ch12:aqcexp} leads one to expect. Below $\epsilon = 0.1$, the walk with filtering walks to the error $0.2$ in $12$ steps and then filters, and each factor ten in $1/\epsilon$ adds about $\kappa\ln10 = 23$ queries: $53.7$ at $\epsilon = 0.01$, $103.2$ at $10^{-4}$ and $152.6$ at $10^{-6}$. Kernel reflection costs nearly the same, $150.0$ queries at $10^{-6}$, since both pay for a filter of degree about $\kappa\ln(1/\epsilon)$. QAOA reaches $\epsilon = 10^{-3}$ with the total time $49.6$, that of the depth-$8$ angles of Figure~\ref{fig:ch12:qaoa}, which represent the solution almost exactly.}
+\ona{\gdef\epW{0.42\linewidth}\gdef\epH{0.34\linewidth}}\onp{\gdef\epW{4.6cm}\gdef\epH{4.3cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\epsfig{}\end{tikzpicture}
+\caption{The cost of reaching the trace distance $\epsilon$ on the second example with $\kappa = 10$: the time of AQC($1.5$) (blue), of AQC(exp) (red), of the randomization method (orange) and of QAOA of depth $8$ or $16$ (violet); the queries of the walk with filtering (green) and of kernel reflection (teal).}\label{fig:ch12:eps}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\epsfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.25em}
+    \item AQC($1.5$) (blue) and randomization (orange): $\propto1/\epsilon$; $3227$ and $6007$ at $10^{-3}$.
+    \item AQC(exp) (red): from $88$ to $457$; faster than AQC($1.5$) below $0.01$.
+    \item The walk and filter (green), kernel reflection (teal): about $23$ queries for each factor ten; $153$ and $150$ at $10^{-6}$.
+    \item QAOA (violet): from $15$ to $50$, the least time found.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
 
 % iterations against kappa: conjugate gradients until C_G <= 1e-8 on n = 10 qubits for |b> = |+>^10 (grey) and a random
 % |b> (black), with the bound (1/2) sqrt(kappa) ln(2/1e-4) (dashed), and VQLS (BFGS on C_L, n = 4, six layers) until
@@ -321,7 +1166,7 @@ $H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its ne
   \draw[notearrow] (b4.west) to[bend left=10] (axis cs:300,3.1);}
 \end{axis}}}
 \begin{frame}\ft{Against conjugate gradients}
-\ona{Conjugate gradients \citep{hestenes1952methods} solve a positive definite system with $\kappa$ by reducing the error in the norm of $A$ by the factor $2((\sqrt\kappa-1)/(\sqrt\kappa+1))^k$ after $k$ iterations, each a product with $A$ \citep{saad2003iterative}: about $\frac12\sqrt\kappa\ln(2/\epsilon)$ iterations for the relative error $\epsilon$. Figure~\ref{fig:ch12:kappa} counts iterations on the family \eqref{eq:ch12:ising}. On $n = 10$ qubits, that is $1024$ unknowns, conjugate gradients reach $C_G\le10^{-8}$ in $3$ iterations at every $\kappa$ for $\ket b = \ket+^{\otimes10}$, since $\ket x$ is almost $\ket b$, and in $6$ to $21$ iterations for a random $\ket b$, as $\kappa$ grows from $2$ to $500$, below the bound. VQLS on $n = 4$ qubits, with six layers and BFGS on the exact local cost, reaches $C_G\le10^{-6}$ in a median of $50$ iterations at $\kappa = 2$ and $73$ at $\kappa = 100$.}
+\ona{Every quantum solver must also be measured against the classical ones, and for positive definite systems the standard is conjugate gradients \citep{hestenes1952methods}. They solve a positive definite system with $\kappa$ by reducing the error in the norm of $A$ by the factor $2((\sqrt\kappa-1)/(\sqrt\kappa+1))^k$ after $k$ iterations, each a product with $A$ \citep{saad2003iterative}: about $\frac12\sqrt\kappa\ln(2/\epsilon)$ iterations for the relative error $\epsilon$. Figure~\ref{fig:ch12:kappa} counts iterations on the family \eqref{eq:ch12:ising}. On $n = 10$ qubits, that is $1024$ unknowns, conjugate gradients reach $C_G\le10^{-8}$ in $3$ iterations at every $\kappa$ for $\ket b = \ket+^{\otimes10}$, since $\ket x$ is almost $\ket b$, and in $6$ to $21$ iterations for a random $\ket b$, as $\kappa$ grows from $2$ to $500$, below the bound. VQLS on $n = 4$ qubits, with six layers and BFGS on the exact local cost, reaches $C_G\le10^{-6}$ in a median of $50$ iterations at $\kappa = 2$ and $73$ at $\kappa = 100$.}
 \ona{The comparison of iterations is not a comparison of cost. An iteration of conjugate gradients is one product with $A$, of the order of $nN$ operations here. An iteration of VQLS needs $L(L+1)/2$ Hadamard tests for each term of each cost, $21$ in the worked example, each with $M$ copies, and twice as many for every angle of a gradient. By Proposition~\ref{propn:ch12:cert}, guaranteeing $D\le\epsilon$ requires $C_G\le\epsilon^2/\kappa^2$, estimated to that precision: for $\epsilon = 0.01$, $10^{-6}$ at $\kappa = 10$ and $10^{-8}$ at $\kappa = 100$, which Hoeffding's inequality turns into about $10^{12}$ and $10^{16}$ copies. Where VQLS may pay off is where the classical algorithm cannot run at all: $N = 2^n$ too large to store, $\ket b$ available only as a state, and only a few expectations of $\ket x$ needed, as \citet{bravoprieto2023vqls} argue; the honest comparison is then with quantum-inspired and Monte Carlo methods, instance family by instance family (\Chap~\chref{C.EQA}).}
 \ona{\gdef\kpW{0.42\linewidth}\gdef\kpH{0.34\linewidth}}\onp{\gdef\kpW{4.8cm}\gdef\kpH{4.3cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\kappafig{}\end{tikzpicture}
@@ -334,39 +1179,107 @@ $H_G\succeq0$ has the ground state $\ket x$, with the eigenvalue $0$, and its ne
 \end{itemize}\end{column}\end{columns}}
 \end{frame}
 
+\section{Optimal scaling and constant factors}\label{sec:ch12:optimal}
+
+\begin{frame}\ft{Lower bounds}
+\onp{\footnotesize}
+\ona{The best algorithms above make $\mathcal O(\kappa\log(1/\epsilon))$ queries. The survey of \citet[Section~VI]{morales2026quantum} collects what is known about the limits of such algorithms.}
+\begin{itemize}\setlength\itemsep{0.25em}
+    \item A dependence linear in $\kappa$ is necessary. \citet{harrow2009quantum} reduce the simulation of a quantum circuit to a linear system whose condition number grows linearly with the depth of the circuit; an algorithm with $\mathcal O(\kappa^{1-\delta}\,\mathrm{poly}\log N)$ queries, for some $\delta>0$, would give $\mathbf{BQP} = \mathbf{PSPACE}$.
+    \item Jointly, $\Omega(\kappa\log(1/\epsilon))$ queries are necessary; a proof, which combines the same reduction with the query complexity of the parity of a string, is given by \citet{costa2025discrete}. The discrete adiabatic method and kernel reflection are therefore optimal in $\kappa$ and $\epsilon$.
+    \item For sparse matrices given by the positions and the values of their at most $s$ nonzero entries in each row, the best algorithms make $\mathcal O(s\kappa\log(1/\epsilon))$ queries, and unpublished work suggests a lower bound of the order $\sqrt s\,\kappa\log(1/\epsilon)$; whether it can be attained is open.
+    \item For positive definite matrices, conjugate gradients need only $\sqrt\kappa$ iterations, but \citet{orsucci2021solving} show that no quantum algorithm achieves a $\sqrt\kappa$ dependence for general positive definite matrices; some restricted families allow it.
+    \item \citet{low2026quantum} count the two oracles separately: $\Theta(1/\sqrt p)$ uses of $U_b$ are necessary and sufficient, where $\sqrt p = \|A^{-1}b\|/\|A^{-1}\|$, with a nearly optimal number of queries to $A$.
+\end{itemize}
+\ona{Preconditioning, which replaces the system by an equivalent one with a smaller condition number, lowers $\kappa$ for structured families, as in the classical case, provided that the preconditioner is itself cheap to apply.}
+\end{frame}
+
+\begin{frame}\ft{Constant factors}
+\onp{\footnotesize}
+\ona{Asymptotic statements hide constants, and the constants decide which algorithm is cheapest at the sizes that matter. Since the discrete adiabatic method, several papers have computed them \citep[Section~VI.B]{morales2026quantum}.}
+\begin{itemize}\setlength\itemsep{0.25em}
+    \item Rigorous bounds, compared by \citet{dalzell2024shortcut} at $\kappa = 10^5$ and $\epsilon = 10^{-10}$ for a general matrix: about $2.3\cdot10^5\,\kappa$ queries for the walk with filtering, $2.2\cdot10^3\,\kappa$ for the randomization method as analysed by \citet{jennings2025randomized}, $1.7\cdot10^3\,\kappa$ for their later version, and $80\,\kappa$ for kernel reflection with the norm search along a path.
+    \item With these bounds, the randomization method needs $4.8$ to $8.8$ times fewer queries than the walk for $\kappa\in[10^2,10^6]$ and $\epsilon = 10^{-10}$, and fewer for all $\kappa$ up to $10^{32}$, despite its worse asymptotic scaling \citep{morales2026quantum}.
+    \item Numerically, \citet{costa2025discrete} find, on random matrices of order $16$ with $\kappa$ up to $50$, that the actual constant of the walk is about $1500$ times below its bound, and that the walk is about $20$ times more efficient than the randomization method.
+    \item On the second example at $\kappa = 128$, the walk reaches the error $0.1$ in $2.3\,\kappa$ steps and kernel reflection with $3.8\,\kappa$ queries in expectation, while the randomization method, AQC($1.5$) and AQC(exp) need the times $10.6\,\kappa$, $3.1\,\kappa$ and $17.2\,\kappa$. At $\kappa = 10$ and the error $10^{-6}$, the walk with filtering and kernel reflection make about $150$ queries, that is $15\,\kappa$.
+\end{itemize}
+\ona{Bounds can exceed the actual cost by three orders of magnitude, and the ranking of the methods can differ between the bounds, the simulations and, eventually, the hardware. Logarithmic factors weigh little at practical sizes: $\ln\kappa$ is about $14$ at $\kappa = 10^6$. Which method is best for the instances of an application is an open question, to be settled by computing, as \Chap~\chref{C.EQA} argues for quantum advantage in general.}
+\end{frame}
+
+\mode<all>{\gdef\ovtab#1#2#3#4#5{\begin{tabular}{>{\raggedright\arraybackslash}p{#1\linewidth}>{\raggedright\arraybackslash}p{#2\linewidth}>{\raggedright\arraybackslash}p{#3\linewidth}>{\raggedright\arraybackslash}p{#4\linewidth}>{\raggedright\arraybackslash}p{#5\linewidth}}\toprule
+method & idea & queries & rigorous constant${}^a$ & second example${}^b$ \\\midrule
+conjugate gradients \citep{hestenes1952methods} & Krylov subspace, classical & $\mathcal O(\sqrt\kappa\log\frac1\epsilon)$ products with $A$ & --- & $14$ products, $n = 10$ \\
+HHL \citep{harrow2009quantum} & phase estimation & $\mathcal O(\kappa^2/\epsilon)$ & --- & --- \\
+\citet{childs2017quantum} & Fourier and Chebyshev series of $1/x$ & $\mathcal O(\kappa\,\mathrm{poly}\log\frac\kappa\epsilon)$ & --- & --- \\
+randomization \citep{subasi2019quantum} & measurements by random evolutions & $\mathcal O(\frac\kappa\epsilon\log\kappa)$ & $2173\,\kappa$; $1728\,\kappa$ \citep{jennings2025randomized} & $10.6\,\kappa$${}^c$ \\
+AQC($p$) \citep{an2022quantum} & schedule adapted to the gap & $\mathcal O(\kappa/\epsilon)$${}^c$ & --- & $3.1\,\kappa$${}^c$ \\
+AQC(exp) \citep{an2022quantum} & schedule flat at both ends & $\mathcal O(\kappa\log^2\kappa\log^4\frac{\log\kappa}\epsilon)$${}^c$ & --- & $17.2\,\kappa$${}^c$ \\
+QAOA \citep{an2022quantum} & variational discretisation & at most that of AQC(exp)${}^c$ & --- & $1.5\,\kappa$${}^d$ \\
+Zeno and filtering \citep{lin2020optimal} & projections along the path & $\mathcal O(\kappa(\log\frac1\epsilon+(\log\log\kappa)^2))$ & --- & --- \\
+discrete adiabatic \citep{costa2022optimal} & walk, then filtering & $\mathcal O(\kappa\log\frac1\epsilon)$ & $234562\,\kappa$ & $2.3\,\kappa$ \\
+kernel reflection \citep{dalzell2024shortcut} & augmented system, reflection & $\mathcal O(\kappa\log\frac1\epsilon)$ & $80\,\kappa$ & $3.8\,\kappa$${}^e$ \\
+VQLS \citep{bravoprieto2023vqls} & variational & no guarantee & --- & --- \\\bottomrule
+\end{tabular}}}
+\begin{frame}\ft{An overview}
+\ona{Table~\ref{tab:ch12:overview} summarises the methods of this \chap{}, following Table~I and Section~VI of \citet{morales2026quantum}, with the rigorous constants compared by \citet{dalzell2024shortcut} and the costs measured on the second example. The lower bound is $\Omega(\kappa\log(1/\epsilon))$.}
+\onp{\vspace{-0.8em}\begin{center}\tiny\setlength\tabcolsep{3pt}\renewcommand{\arraystretch}{0.9}\ovtab{0.21}{0.19}{0.24}{0.11}{0.12}\end{center}
+\vspace{-0.6em}{\tiny $^a$Queries at $\kappa = 10^5$, $\epsilon = 10^{-10}$. $^b$Per $\kappa$, $\kappa = 128$, error $0.1$. $^c$Time. $^d$Time found. $^e$Exact norm.}}
+\ona{\begin{table}[htb]\centering\caption{Algorithms for linear systems. The queries are those to a block encoding of $A$, with $\|A\| = 1$; the lower bound is $\Omega(\kappa\log(1/\epsilon))$. ${}^a$Upper bounds on the expected number of queries at $\kappa = 10^5$ and $\epsilon = 10^{-10}$ for a general matrix, from Table~1 of \citet{dalzell2024shortcut}; for the randomization method, the first and the later analysis of \citet{jennings2025randomized}. ${}^b$The cost per $\kappa$ of reaching the trace distance $0.1$ at $\kappa = 128$ (Figure~\ref{fig:ch12:cost}); conjugate gradients on the same family with $n = 10$. ${}^c$Evolution time; a simulation adds a logarithmic factor. ${}^d$The least total time found, without the optimisation. ${}^e$With the exact norm of $x$.}\label{tab:ch12:overview}\footnotesize\ovtab{0.16}{0.18}{0.22}{0.14}{0.13}\end{table}}
+\end{frame}
+
 \section{Assessment}
 
 \begin{frame}\ft{What can and cannot be claimed}
 \onp{\footnotesize}
 \begin{itemize}\setlength\itemsep{0.3em}
-    \item \textbf{Certificates.} The cost certifies the solution, $D\le\kappa\sqrt{C_G}$, and on the worked example the bound is attained: guaranteeing $D\le\epsilon$ means estimating the cost below $\epsilon^2/\kappa^2$.
-    \item \textbf{Trainability.} The local cost avoids the barren plateau of the global one at shallow depth, as \ona{Fig.~\ref{fig:ch12:plateau}}\onp{the plateau figure} shows up to $n = 12$; problem-inspired ans\"atze face the local minima of QAOA (\Chap~\chref{C.QAOA}).
-    \item \textbf{Cost per iteration.} $\mathcal O(L^2)$ Hadamard tests, each with $M$ copies, and twice the angles for a gradient: the accounting of \Chap~\chref{C.PerIteration}, with its latency, applies verbatim.
-    \item \textbf{Classical baseline.} Conjugate gradients need $\mathcal O(\sqrt\kappa\log(1/\epsilon))$ products with $A$, and on the Ising-inspired family with $\ket b = \ket+^{\otimes n}$ only three; quantum-inspired sampling algorithms match the polylogarithmic scaling in $N$ for low-rank $A$. The comparison must be made per instance family (\Chap~\chref{C.EQA}).
-    \item \textbf{Where it may pay off.} When $\ket b$ is available only as a quantum state, $N$ is too large to store, and only a few expectations of $\ket x$ are needed, as a subroutine of a larger quantum algorithm.
+    \item The cost of the variational solver certifies the solution, $D\le\kappa\sqrt{C_G}$, and the bound is attained on the worked example. Guaranteeing $D\le\epsilon$ requires estimating the cost below $\epsilon^2/\kappa^2$, and the same holds for the cost $\braket{H_1^2}$ of QAOA.
+    \item The local cost avoids the barren plateau of the global cost at shallow depth, as \ona{Figure~\ref{fig:ch12:plateau}}\onp{the plateau figure} shows up to $n = 12$; problem-inspired ans\"atze face the local minima of \Chap~\chref{C.QAOA}.
+    \item The global cost is the square of the final Hamiltonian of the adiabatic solvers. With the discretised adiabatic path as its ansatz, the variational solver is QAOA, and on the second example its optimised angles keep the shape of the schedule.
+    \item The discrete adiabatic method and kernel reflection make $\mathcal O(\kappa\log(1/\epsilon))$ queries, which is optimal, with no optimizer and no local minima; kernel reflection has the shortest analysis and the smallest proven constant.
+    \item Conjugate gradients need $\mathcal O(\sqrt\kappa\log(1/\epsilon))$ products with $A$, and three on the Ising family with $\ket b = \ket+^{\otimes n}$. A quantum solver may pay off when $\ket b$ is available only as a state, $N$ is too large to store, and only a few expectations of $\ket x$ are needed, as a subroutine of a larger quantum algorithm (\Chap~\chref{C.EQA}).
 \end{itemize}
-\ona{The template is the same as in every \chap{} of this course: a cost with a certificate at zero, a circuit family, a noisy optimizer, and a classical competitor that must be beaten instance by instance.}
+\ona{The template is the same as in every \chap{} of this course: a cost with a certificate at zero, a circuit family, a noisy optimizer, and a classical competitor that must be beaten instance by instance. Here, in addition, there are quantum competitors with guarantees, and the variational solver must be measured against them too.}
 \end{frame}
 
 \ona{\section*{Exercises}}
 
 \begin{frame}\ft{Exercises}
 \onp{\footnotesize}
+\begin{exe}[Counting parameters]\label{exe:ch12:loading}
+A circuit of $G$ two-qubit gates in a fixed arrangement, with any one-qubit gates between them, maps $\ket{0^n}$ to a state. Merging each one-qubit gate into an adjacent two-qubit gate, or into the state of its qubit before the first one, show that the states so prepared form the image of a smooth map from a manifold of dimension $2n+16G$. The pure states of $n$ qubits form a manifold of dimension $2N-2$, and the image of a smooth map from a manifold of lower dimension has measure zero. Since there are finitely many arrangements of $G$ gates, deduce that almost every state needs at least $(N-n-1)/8$ two-qubit gates.
+\end{exe}
 \begin{exe}[The two costs]\label{exe:ch12:costs}
 Show that $C_L = C_G$ when $U_b^\dagger\ket\phi$ is a combination of $\ket{0^n}$ and $\ket{1^n}$, and that $C_G = nC_L$ when it is a combination of $\ket{0^n}$ and the strings with a single $1$, so that both inequalities of \ona{Proposition~\ref{propn:ch12:costs}}\onp{the proposition on the two costs} are tight.
-\end{exe}
-\begin{exe}[The edges of the certificate]\label{exe:ch12:edges}
-Let $A = \mathrm{diag}(1,1/\kappa)$. For $\ket b = (1,0)$ and $\ket\psi = (\cos t,\sin t)$, compute $C_G$ and $D$, and show that $D/\sqrt{C_G}\to\kappa$ as $t\to0$. For $\ket b = (0,1)$ and $\ket\psi = (\sin t,\cos t)$, show that $D/\sqrt{C_G}\to1/\kappa$. Which edge of \eqref{eq:ch12:cert} does each case attain, and why?
 \end{exe}
 \end{frame}
 
 \begin{frame}\ft{Exercises, continued}
 \onp{\footnotesize}
+\begin{exe}[The edges of the certificate]\label{exe:ch12:edges}
+Let $A = \mathrm{diag}(1,1/\kappa)$. For $\ket b = (1,0)$ and $\ket\psi = (\cos t,\sin t)$, compute $C_G$ and $D$, and show that $D/\sqrt{C_G}\to\kappa$ as $t\to0$. For $\ket b = (0,1)$ and $\ket\psi = (\sin t,\cos t)$, show that $D/\sqrt{C_G}\to1/\kappa$. Which edge of \eqref{eq:ch12:cert} does each case attain, and why?
+\end{exe}
 \begin{exe}[Counting circuits]\label{exe:ch12:count}
 For the family \eqref{eq:ch12:ising} on $n$ qubits, with $L = 2n$ terms and an ansatz of $\ell$ layers, count the Hadamard tests for one evaluation of $C_G$ and of $C_L$, and for a gradient by the shift rule. With $M$ copies of each and the round trips of \Chap~\chref{C.PerIteration}, estimate the time of one iteration for $n = 10$, $\ell = 4$ and $M = 1000$.
 \end{exe}
+\end{frame}
+
+\begin{frame}\ft{Exercises, continued}
+\onp{\footnotesize}
 \begin{exe}[An easy right-hand side]\label{exe:ch12:easy}
-Show that $\ket+^{\otimes n}$ is the eigenvector of $\sum_jX_j$ with the largest eigenvalue, and that $A\ket+^{\otimes n} = \frac{n+\eta}\zeta\ket+^{\otimes n}+\frac J\zeta\sum_jZ_jZ_{j+1}\ket+^{\otimes n}$. Deduce that $1-\braket{b|x}^2 = \mathcal O(J^2)$ as $J\to0$, and explain why conjugate gradients need so few iterations in \ona{Fig.~\ref{fig:ch12:kappa}}\onp{the figure on conjugate gradients}.
+Show that $\ket+^{\otimes n}$ is the eigenvector of $\sum_jX_j$ with the largest eigenvalue, and that $A\ket+^{\otimes n} = \frac{n+\eta}\zeta\ket+^{\otimes n}+\frac J\zeta\sum_jZ_jZ_{j+1}\ket+^{\otimes n}$. Deduce that $1-\braket{b|x}^2 = \mathcal O(J^2)$ as $J\to0$, and explain why conjugate gradients need so few iterations in \ona{Figure~\ref{fig:ch12:kappa}}\onp{the figure on conjugate gradients}.
+\end{exe}
+\begin{exe}[Zeno with equal steps]\label{exe:ch12:zeno}
+A unit vector is rotated in a plane by the total angle $\mathcal L$, and measured after each of $q$ equal steps. Show that all measurements succeed with probability $\cos^{2q}(\mathcal L/q)$, that this tends to $1$ as $q\to\infty$, and that it is at least $1-\mathcal L^2/q$, as in \ona{Lemma~\ref{lem:ch12:zeno}}\onp{the lemma on measurements along the path}.
+\end{exe}
+\end{frame}
+
+\begin{frame}\ft{Exercises, continued}
+\onp{\footnotesize}
+\begin{exe}[The walk of one eigenvector]\label{exe:ch12:walk}
+For $\tilde H = \mathrm{diag}(0,\lambda)$, write the walk \eqref{eq:ch12:walk} as a $4\times4$ matrix, check that $U^2 = \one$, and find the eigenvalues of $W$. How many steps does it take for the phase of the eigenvector of $\lambda$ to move by $\pi/2$ relative to that of $0$, when $\lambda = 1/\kappa$?
+\end{exe}
+\begin{exe}[A factor two off]\label{exe:ch12:factor}
+Show that $\sin^22\theta_t\ge16/25$ in \ona{Proposition~\ref{propn:ch12:kr}}\onp{the proposition on kernel reflection} whenever $\frac12\le t/\|x\|\le2$, and that the success probability of kernel projection, $\cos^2\theta_t$, increases with $t$ and equals $\frac12$ at $t = \|x\|$.
 \end{exe}
 \end{frame}
 

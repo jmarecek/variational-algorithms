@@ -13,7 +13,7 @@
 % then the continuous warm start, then the rounded one, whose mixer modifies the continuous one. The figures read the
 % data of code/ch10_figures.py and code/ch11_figures.py.
 
-\ona{This \chap{} follows \citet{egger2021warm}, \emph{Warm-starting quantum optimization}. Classical solvers for integer programs employ relaxations, and under the Unique Games Conjecture these relaxations often provide the best performance ratios available in polynomial time (\Chap~\chref{C.Inapprox}). A warm start encodes the solution of a relaxation in the initial state of QAOA, so that the quantum algorithm starts where the classical one stopped. We first describe the warm state and the mixer that goes with it. We then warm-start from the \emph{continuous} solution of a convex relaxation, and let the measurement do the rounding: the mixer is rotated so that the warm state is its ground state, which keeps the convergence theorem of \Chap~\chref{C.QAOA}, and a regularisation $\varepsilon$ connects the method continuously to standard QAOA. Where the relaxation is not convex, as for MaxCut, we warm-start instead from a \emph{rounded} solution, the Goemans--Williamson cut of \Chap~\chref{C.Motivation}, so that the quantum algorithm inherits the classical guarantee. We prove what each warm start guarantees, run the recursion that builds on the rounded one, and view roundings as Brownian motions. Two worked examples run through the \chap: a portfolio of six assets for the continuous warm start, and a graph on six nodes for the rounded one. Their numbers are computed by \texttt{code/ch11\_figures.py} and \texttt{code/ch10\_figures.py}.}
+\ona{This \chap{} follows \citet{egger2021warm}, \emph{Warm-starting quantum optimization}. Classical solvers for integer programs employ relaxations, and under the Unique Games Conjecture these relaxations often provide the best performance ratios available in polynomial time (\Chap~\chref{C.Inapprox}). A warm start encodes the solution of a relaxation in the initial state of QAOA, so that the quantum algorithm starts where the classical one stopped. We first describe the warm state and the mixer that goes with it. We then warm-start from the \emph{continuous} solution of a convex relaxation, and let the measurement do the rounding: the mixer is rotated so that the warm state is its ground state, which keeps the convergence theorem of \Chap~\chref{C.QAOA}, and a regularisation $\varepsilon$ connects the method continuously to standard QAOA. Where the relaxation is not convex, as for MaxCut, we warm-start instead from a \emph{rounded} solution, the Goemans--Williamson cut of \Chap~\chref{C.Motivation}, so that the quantum algorithm inherits the classical guarantee. We prove what each warm start guarantees, run the recursion that builds on the rounded one, and view roundings as Brownian motions. Two worked examples run through the \chap: a portfolio of six assets for the continuous warm start, and a graph on six nodes for the rounded one. Their numbers are computed by \texttt{code/ch11\_figures.py} and \texttt{code/ch10\_figures.py}, and those of Section~\ref{sec:ch1011:markowitz} and of the geometry of the warm state by \texttt{code/ch1011\_figures.py}. Section~\ref{sec:ch1011:markowitz}, marked (*), recalls the portfolio model of Markowitz; it is background, and is not examined.}
 \section{Relaxations and roundings}\label{sec:ch1011:relax}
 
 \begin{frame}\ft{QUBO and two relaxations}
@@ -35,7 +35,7 @@
     \end{equation}
     the semidefinite relaxation of \Chap~\chref{C.Motivation}, solvable to any fixed precision in polynomial time, even for $A$ with $10^{13}$ entries on a laptop.
 \end{itemize}
-\ona{MaxCut is the special case $f(x) = -\sum_{i<j}w_{ij}(x_i+x_j-2x_ix_j)$, minus the cut. In the variables $z$ it has no linear term, the extra coordinate is not needed, and \eqref{eq:ch1011:sdp} is the Goemans--Williamson relaxation with its $\alpha_{\rm GW}\approx0.878$ rounding, tight under the Unique Games Conjecture; with real-valued weights the hardness factor is $11/13$ \citep{charikar2004maximizing}.}
+\ona{MaxCut, on a graph with the weights $w_{ij} = w_{ji}$ on its edges and $w_{ij} = 0$ otherwise, asks for the largest weight $C(z) = \sum_{i<j}w_{ij}(1-z_iz_j)/2$ of a cut $z\in\{\pm1\}^n$, $\mathrm{OPT} = \max_zC(z)$. It is the special case $f(x) = -\sum_{i<j}w_{ij}(x_i+x_j-2x_ix_j) = -C(z)$. In the variables $z$ it has no linear term, the extra coordinate is not needed, and \eqref{eq:ch1011:sdp}, whose optimal value $\mathrm{SDP}$ is at least $\mathrm{OPT}$, is the Goemans--Williamson relaxation. For non-negative weights, its random-hyperplane rounding returns a cut of expected weight at least $\alpha_{\rm GW}\,\mathrm{SDP}$, with $\alpha_{\rm GW} = \min_{0<\vartheta\le\pi}\frac{\vartheta/\pi}{(1-\cos\vartheta)/2}\approx0.878$ (\Chap~\chref{C.Motivation}), which is tight under the Unique Games Conjecture; with real-valued weights the hardness factor is $11/13$ \citep{charikar2004maximizing}.}
 \end{frame}
 \begin{frame}\ft{What can be gained, and what cannot}
 \begin{itemize}\setlength\itemsep{0.3em}
@@ -46,120 +46,105 @@
 \end{itemize}
 \end{frame}
 
-\section{The warm state and its mixer}\label{sec:ch1011:warm}
+\section{Markowitz portfolio allocation (*)}\label{sec:ch1011:markowitz}
 
-\begin{frame}\ft{A relaxed solution as a product state}
+\ona{This section recalls the model of portfolio allocation of \citet{Markowitz1952}, from which the worked portfolio of Section~\ref{sec:ch1011:warm} arises; \Chap~\chref{C.Portfolio} treats it as an application. Like every section marked (*), it is background, and it is not examined.}
+
+\begin{frame}\ft{Mean and variance (*)}
 \onp{\footnotesize}
-\ona{QAOA associates each binary variable $x_i$ with a qubit, and its final measurement is a randomised rounding. A warm start replaces $\ket+^{\otimes n}$ by the product state}
-\begin{equation}\label{eq:ch1011:init}
-    \ket{\phi^\star} = \bigotimes_{i=1}^nR_Y(\theta_i)\ket0,\qquad\theta_i = 2\arcsin\sqrt{c_i},\qquad c\in[0,1]^n,
+\ona{An investor holds, over one period, the fractions $w\in\R^n$ of their wealth in $n$ assets, with $\boldsymbol1^\top w = 1$; a negative $w_i$ would be a short sale. The returns of the assets over the period form a random vector $R\in\R^n$ with the mean $\mu = \mathbb ER$ and the covariance $\Sigma = \mathbb E(R-\mu)(R-\mu)^\top$, which is positive semidefinite. The return $w^\top R$ of the portfolio has the mean $\mu^\top w$ and the variance $\mathbb E\big(w^\top(R-\mu)\big)^2 = w^\top\Sigma w$. Its standard deviation $\sqrt{w^\top\Sigma w}$, the \emph{volatility}, is the \emph{risk} of the portfolio, and $\sigma_i = \sqrt{\Sigma_{ii}}$ is the risk of asset $i$ alone. \citet{Markowitz1952} proposed to trade the mean against the variance:}
+\onp{Fractions $w\in\R^n$, $\boldsymbol1^\top w = 1$, of the wealth; returns $R$ with the mean $\mu$ and the covariance $\Sigma\succeq0$. The portfolio returns $\mu^\top w$ on average, with the variance $w^\top\Sigma w$ and the \emph{risk} $\sqrt{w^\top\Sigma w}$; asset $i$ alone has the risk $\sigma_i = \sqrt{\Sigma_{ii}}$.}
+\begin{equation}\label{eq:ch1011:mv}
+    \min_{w\in W}\ q'\,w^\top\Sigma w-\mu^\top w,\qquad W = \{w\in\R^n:\boldsymbol1^\top w = 1,\ w\ge0\},
 \end{equation}
-\ona{whose qubit $i$ reads $1$ with probability $\sin^2(\theta_i/2) = c_i$, independently of the others, and the mixer $-\sum_iX_i$ by}
-\begin{equation}\label{eq:ch1011:mixer}
-    H_M^{(\rm ws)} = \sum_{i=1}^nH_{M,i},\qquad H_{M,i} = \begin{pmatrix}2c_i-1 & -2\sqrt{c_i(1-c_i)}\\ -2\sqrt{c_i(1-c_i)} & 1-2c_i\end{pmatrix} = -\sin\theta_i\,X_i-\cos\theta_i\,Z_i,
-\end{equation}
-\ona{acting on qubit $i$. A layer applies $e^{-i\gamma H_C}$, with $H_C$ diagonal with the entries $f(x)$, and then $e^{-i\beta H_M^{(\rm ws)}}$. At $c_i = \frac12$ for all $i$, $\theta_i = \pi/2$, and the state and the mixer are those of standard QAOA \citep{egger2021warm}. Two choices of $c$ are natural: the \emph{continuous} warm start takes the minimiser $c^\star$ of \eqref{eq:ch1011:qp} (Section~\ref{sec:ch1011:cont}), and the \emph{rounded} warm start takes a cut obtained by rounding \eqref{eq:ch1011:sdp} (Section~\ref{sec:ch1011:rounded}).}
+\ona{with the \emph{risk aversion} $q'>0$; without the constraint $w\ge0$, short sales would be allowed. A portfolio $w\in W$ is \emph{efficient} if no $w'\in W$ has both $\mu^\top w'\ge\mu^\top w$ and $w'^\top\Sigma w'\le w^\top\Sigma w$, with one of the two inequalities strict. The \emph{frontier} assigns to each return $r\in[\min_i\mu_i,\max_i\mu_i]$ the least risk of a portfolio $w\in W$ with $\mu^\top w = r$. The \emph{minimum-variance portfolio} $w_{\rm mv}$ minimises $w^\top\Sigma w$ over $W$. The least variance with the return $r$ is a convex function of $r$, least at $r = \mu^\top w_{\rm mv}$, and so the efficient portfolios are those on the frontier with returns of at least $\mu^\top w_{\rm mv}$.}
 \onp{\begin{itemize}\setlength\itemsep{0.2em}
-    \item Qubit $i$ reads $1$ with probability $c_i$; $c = \frac12\boldsymbol1$ gives standard QAOA.
-    \item Continuous warm start: $c = c^\star$, the relaxed optimum. Rounded warm start: $c$ from a cut.
+    \item $w$ is \emph{efficient} if no $w'\in W$ has at least its return and at most its variance, one of them strictly.
+    \item The \emph{frontier}: the least risk for each return; efficient above the minimum-variance portfolio $w_{\rm mv}$.
 \end{itemize}}
 \end{frame}
-\begin{frame}\ft{The mixer and its ground state}
+
+\begin{frame}\ft{Diversification and risk aversion (*)}
 \onp{\footnotesize}
-\begin{lem}\label{lem:ch1011:mixer}
-Let $\boldsymbol n_i = (\sin\theta_i,0,\cos\theta_i)$, the Bloch vector of $R_Y(\theta_i)\ket0$, and $\boldsymbol n_i\cdot\boldsymbol\sigma = \sin\theta_iX+\cos\theta_iZ$. Then $H_{M,i} = -\boldsymbol n_i\cdot\boldsymbol\sigma$ has the ground state $R_Y(\theta_i)\ket0$, with the eigenvalue $-1$; $\ket{\phi^\star}$ is the ground state of $H_M^{(\rm ws)}$, with the eigenvalue $-n$; and
-\begin{equation}\label{eq:ch1011:rot}
-    e^{-i\beta H_{M,i}} = \cos\beta\,\one+i\sin\beta\,\boldsymbol n_i\cdot\boldsymbol\sigma = R_Y(\theta_i)\,R_Z(-2\beta)\,R_Y(-\theta_i),
-\end{equation}
-a rotation of the Bloch sphere by the angle $2\beta$ about the axis through $\boldsymbol n_i$.
-\end{lem}
-\ona{\emph{Proof.} Since $|\boldsymbol n_i| = 1$, $(\boldsymbol n_i\cdot\boldsymbol\sigma)^2 = \one$, and its eigenvectors are the states with the Bloch vectors $\pm\boldsymbol n_i$, with the eigenvalues $\pm1$. The rotation $R_Y(\theta_i)$ turns the north pole by $\theta_i$ in the $x$--$z$ plane, so $R_Y(\theta_i)\ket0$ has the Bloch vector $\boldsymbol n_i$, and it is the eigenvector of $H_{M,i}$ with the eigenvalue $-1$. The terms of $H_M^{(\rm ws)}$ act on different qubits and commute, so the product of their ground states is the ground state of the sum, with the eigenvalue $-n$. Since $(\boldsymbol n_i\cdot\boldsymbol\sigma)^2 = \one$, the series of the exponential gives the first equality in \eqref{eq:ch1011:rot}. Conjugation by $R_Y(\theta_i)$ turns $Z$ into $\cos\theta_iZ+\sin\theta_iX = \boldsymbol n_i\cdot\boldsymbol\sigma$, so $R_Y(\theta_i)e^{i\beta Z}R_Y(-\theta_i) = e^{i\beta\,\boldsymbol n_i\cdot\boldsymbol\sigma}$, and $e^{i\beta Z} = R_Z(-2\beta)$. \qed}
-\onp{Proof: $(\boldsymbol n_i\cdot\boldsymbol\sigma)^2 = \one$, $R_Y(\theta_i)\ket0$ has the Bloch vector $\boldsymbol n_i$, and $R_Y(\theta_i)ZR_Y(-\theta_i) = \boldsymbol n_i\cdot\boldsymbol\sigma$.}
+\begin{propn}\label{propn:ch1011:mv}
+Let $\Sigma\succ0$. (a) For every $w\in W$, $\sqrt{w^\top\Sigma w}\le\sum_iw_i\sigma_i$, with equality if and only if $\Sigma_{ij} = \sigma_i\sigma_j$ whenever $w_iw_j>0$. (b) For every $q'>0$, \eqref{eq:ch1011:mv} has a unique minimiser $w_{q'}$, and $w_{q'}$ is efficient. (c) Every efficient portfolio other than $w_{\rm mv}$ is $w_{q'}$ for some $q'>0$.
+\end{propn}
+\ona{\emph{Proof.} (a) By the Cauchy--Schwarz inequality for random variables, $|\Sigma_{ij}| = |\mathrm{Cov}(R_i,R_j)|\le\sigma_i\sigma_j$. Since $w\ge0$, $w^\top\Sigma w = \sum_{i,j}w_iw_j\Sigma_{ij}\le\sum_{i,j}w_iw_j\sigma_i\sigma_j = \big(\sum_iw_i\sigma_i\big)^2$, with equality if and only if $\Sigma_{ij} = \sigma_i\sigma_j$ whenever $w_iw_j>0$. (b) The objective is strictly convex, since $\Sigma\succ0$, and $W$ is compact, convex and not empty; so the minimiser exists and is unique. If some $w'\in W$ had $\mu^\top w'\ge\mu^\top w_{q'}$ and $w'^\top\Sigma w'\le w_{q'}^\top\Sigma w_{q'}$, one of them strictly, then $q'w'^\top\Sigma w'-\mu^\top w'<q'w_{q'}^\top\Sigma w_{q'}-\mu^\top w_{q'}$, which is impossible. (c) An efficient $w$ minimises $v^\top\Sigma v$ over the $v\in W$ with $\mu^\top v\ge\mu^\top w$. The constraints are linear, so the conditions of Karush, Kuhn and Tucker hold at $w$: there are $\kappa\ge0$, $\nu\in\R$ and $\lambda\in\R^n$ with $\lambda\ge0$, $\lambda^\top w = 0$ and $2\Sigma w-\kappa\mu-\nu\boldsymbol1-\lambda = 0$. If $\kappa = 0$, these are the conditions for the least $v^\top\Sigma v$ over $W$, and $w = w_{\rm mv}$. Otherwise, dividing by $\kappa$ shows that $w$ satisfies the conditions of Karush, Kuhn and Tucker for \eqref{eq:ch1011:mv} with $q' = 1/\kappa$, which suffice since \eqref{eq:ch1011:mv} is convex: $w = w_{1/\kappa}$. \qed}
+\onp{Proof: (a) $|\Sigma_{ij}|\le\sigma_i\sigma_j$ and $w\ge0$; (b) strict convexity, and a dominating $w'$ would have a smaller objective; (c) the KKT conditions of the least variance with the return $\mu^\top w$, divided by the multiplier $\kappa>0$ of the return.}
 \begin{itemize}\setlength\itemsep{0.2em}
-    \item The mixer leaves the warm state where it is: only the cost layer moves it, and the mixer then turns it about $\boldsymbol n_i$.
-    \item On hardware, two extra rotations $R_Y(\pm\theta_i)$ for each qubit and layer.
+    \item (a) is diversification: a portfolio is never riskier than the average risk of its assets, and is less risky unless they move together.
+    \item By (b) and (c), the minimisers $w_{q'}$ and $w_{\rm mv}$ are the efficient portfolios: to choose the risk aversion is to choose a point of the efficient frontier.
 \end{itemize}
 \end{frame}
-% the Bloch sphere of qubit 5 of the worked portfolio, orthographic, azimuth 30 and elevation 18 degrees: the interval [0, 1]
-% on the z axis (dashed blue), the warm state at the height 1 - 2c = -0.755 (blue), the axis of the mixer through it
-% (black), its latitude, along which the cost layer turns it (grey), the orbit of the mixer from the turned point (red),
-% and the band c in [0.25, 0.75] allowed by eps = 0.25 on the meridian (orange)
-\mode<all>{\gdef\blochfig#1{\begin{axis}[#1,width=\bsW,height=\bsW,scale only axis,axis equal image,hide axis,xmin=-1.3,xmax=1.3,ymin=-1.3,ymax=1.3,clip=false]
-  \draw[gray!60,thin] (axis cs:0,0) circle[radius=1];
-  \addplot[gray!60,thin] table[x=eqfu,y=eqfv] {figures/ch11/bloch.dat};
-  \addplot[gray!60,thin,densely dotted] table[x=eqbu,y=eqbv] {figures/ch11/bloch.dat};
-  \addplot[gray!60,thin] table[x=merfu,y=merfv] {figures/ch11/bloch.dat};
-  \addplot[gray!60,thin,densely dotted] table[x=merbu,y=merbv] {figures/ch11/bloch.dat};
-  \addplot[orange!85!black,line width=2.2pt,domain=1.0472:2.0944,samples=30,variable=\t] ({-0.5*sin(deg(\t))},{-0.26762*sin(deg(\t))+0.95106*cos(deg(\t))});
-  \draw[blue!60!black,densely dashed,thick] (axis cs:0,0.95106) -- (axis cs:0,-0.95106);
-  \draw[blue!60!black,thick] (axis cs:-0.03,0.47553) -- (axis cs:0.03,0.47553); \draw[blue!60!black,thick] (axis cs:-0.03,-0.47553) -- (axis cs:0.03,-0.47553);
-  \draw[blue!60!black,thick] (axis cs:-0.03,0) -- (axis cs:0.03,0);
-  \addplot[gray!80!black,semithick] table[x=latfu,y=latfv] {figures/ch11/bloch.dat};
-  \addplot[gray!80!black,semithick,densely dotted] table[x=latbu,y=latbv] {figures/ch11/bloch.dat};
-  \addplot[red!75!black,semithick] table[x=orbfu,y=orbfv] {figures/ch11/bloch.dat};
-  \addplot[red!75!black,semithick,densely dotted] table[x=orbbu,y=orbbv] {figures/ch11/bloch.dat};
-  \draw[black,densely dotted] (axis cs:0.32781,0.89358) -- (axis cs:-0.32781,-0.89358);
-  \draw[black,thick] (axis cs:-0.32781,-0.89358) -- (axis cs:-0.40976,-1.11698);
-  \draw[black,densely dotted] (axis cs:-0.32781,-0.89358) -- (axis cs:0,-0.71813);
-  \draw[-{Stealth[length=4pt]},gray!80!black,thick] (axis cs:-0.2,-0.905) to[bend right=12] (axis cs:0.30,-0.893);
-  \draw[-{Stealth[length=4pt]},red!75!black,thick] (axis cs:0.3318,-0.8148) to[bend right=6] (axis cs:0.2103,-0.6987);
-  \fill[blue!70!black] (axis cs:-0.32781,-0.89358) circle (2pt);
-  \fill[red!75!black] (axis cs:0.35732,-0.88799) circle (1.6pt);
-  \draw[orange!85!black,thick,fill=white] (axis cs:-0.43301,-0.70720) circle (1.8pt);
-  \fill[black] (axis cs:0,0.95106) circle (1.3pt); \fill[black] (axis cs:0,-0.95106) circle (1.3pt);
-  \node[font=\scriptsize,anchor=south] at (axis cs:0,0.98) {$\ket0$, $c = 0$};
-  \node[font=\scriptsize,anchor=north] at (axis cs:0.08,-0.99) {$\ket1$, $c = 1$};
-  \ona{\node[note,anchor=west] (b1) at (axis cs:1.35,1.15) {the interval $[0,1]$ on the $z$ axis (dashed): a\\state at the height $1-2c$ reads $1$ with\\probability $c$; ticks at $c = \frac14,\frac12,\frac34$};
-  \draw[notearrow] (b1.west) to[bend right=15] (axis cs:0.04,0.5);
-  \node[note,anchor=west] (b2) at (axis cs:1.35,0.55) {the band $\frac14\le c\le\frac34$ that $\varepsilon = 0.25$ allows\\(orange): the regularised state of this qubit\\(open circle) sits at its lower edge};
-  \draw[notearrow] (b2.west) to[bend left=10] (axis cs:-0.40,-0.66);
-  \node[note,anchor=west] (b3) at (axis cs:1.35,-0.05) {the warm state of qubit $5$, $c_5^\star = 0.878$, at the\\height $-0.755$ (blue): it lies on the axis of the\\mixer (black), which therefore leaves it in place};
-  \draw[notearrow] (b3.west) to[bend left=20] (axis cs:-0.30,-0.87);
-  \node[note,anchor=west] (b4) at (axis cs:1.35,-0.62) {the cost layer turns it about $z$, along its\\latitude (grey), here by $1.1$ radians};
-  \draw[notearrow] (b4.west) to[bend left=10] (axis cs:0.20,-0.95);
-  \node[note,anchor=west] (b5) at (axis cs:1.35,-1.1) {the mixer then turns the moved state about\\the axis, on a circle of angular radius $40^\circ$\\(red): the two layers explore the sphere};
-  \draw[notearrow] (b5.west) to[bend left=15] (axis cs:0.36,-0.92);}
+
+\begin{frame}\ft{From allocation to selection (*)}
+\onp{\footnotesize}
+\ona{In practice, $W$ also limits the number of assets held, imposes least holdings, or counts in whole lots, and each of these makes \eqref{eq:ch1011:mv} a mixed-integer quadratic program. The simplest of them, used by \citet{egger2021warm} and throughout this \chap, holds exactly $B$ of the $n$ assets, with equal weights: $w = x/B$ with $x\in\{0,1\}^n$ and $\boldsymbol1^\top x = B$. Since $q'w^\top\Sigma w-\mu^\top w = \frac1B\big(\frac{q'}B\,x^\top\Sigma x-\mu^\top x\big)$, the risk aversion $q'$ of the fractions is $q = q'/B$ for $x$, and the problem is}
+\begin{equation}\label{eq:ch1011:sel}
+    \min_{x\in\{0,1\}^n}\ g(x) = q\,x^\top\Sigma x-\mu^\top x\qquad\text{s.t.}\qquad\boldsymbol1^\top x = B.
+\end{equation}
+\begin{propn}\label{propn:ch1011:selhard}
+Problem \eqref{eq:ch1011:sel} is \textbf{NP}-hard, even with $\mu = 0$ and $B = n/2$.
+\end{propn}
+\ona{\emph{Proof.} Let $L$ be the Laplacian of a graph $G = (V,E)$ on $n$ vertices: $L_{ii}$ is the degree of $i$, $L_{ij} = -1$ if $ij\in E$, and $L_{ij} = 0$ otherwise. Then $x^\top Lx = \sum_{ij\in E}(x_i-x_j)^2\ge0$, so $L$ is positive semidefinite and is the covariance of a random vector, for instance of a Gaussian one. For $x\in\{0,1\}^n$, $x^\top Lx$ is the number of edges between $S = \{i:x_i = 1\}$ and its complement. So \eqref{eq:ch1011:sel} with $\Sigma = L$, $\mu = 0$ and $B = n/2$ asks for a minimum bisection of $G$, which is \textbf{NP}-hard \citep{Garey1976}. \qed}
+\onp{Proof: with $\Sigma$ the Laplacian of a graph, $\mu = 0$ and $B = n/2$, \eqref{eq:ch1011:sel} is the minimum bisection \citep{Garey1976}.}
+
+\ona{The budget is turned into a penalty. Since $\lambda(\boldsymbol1^\top x-B)^2 = \lambda x^\top\boldsymbol1\boldsymbol1^\top x-2\lambda B\boldsymbol1^\top x+\lambda B^2$, minimising $g(x)+\lambda(\boldsymbol1^\top x-B)^2$ is \eqref{eq:ch1011:qubo} with $A = q\Sigma+\lambda\boldsymbol1\boldsymbol1^\top$, $b = -\mu-2\lambda B\boldsymbol1$ and $a_0 = \lambda B^2$; here $A\succeq0$ as the sum of two positive semidefinite matrices, so \eqref{eq:ch1011:qp} is convex. Let $\Delta_g$ be the largest change of $g$ under the flip of one bit. If $\lambda>\Delta_g$, every minimiser of the penalised problem meets the budget: if $x$ has $k\ne B$ ones, flipping $|k-B|$ of its bits one at a time reaches a $y$ with $B$ ones and $g(y)\le g(x)+|k-B|\Delta_g$, so that $g(x)+\lambda(k-B)^2\ge g(y)+(\lambda-\Delta_g)|k-B|>g(y)$. \Chap~\chref{C.Portfolio} determines the least $\lambda$ that works.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item The penalty $\lambda(\boldsymbol1^\top x-B)^2$ gives \eqref{eq:ch1011:qubo} with $A = q\Sigma+\lambda\boldsymbol1\boldsymbol1^\top\succeq0$, $b = -\mu-2\lambda B\boldsymbol1$, $a_0 = \lambda B^2$: \eqref{eq:ch1011:qp} is convex.
+    \item A penalty $\lambda$ above the largest change $\Delta_g$ of $g$ under one flip makes every minimiser meet the budget.
+\end{itemize}}
+\end{frame}
+
+% the six assets of the worked portfolio in the plane of risk and return (squares), the long-only frontier: the least
+% risk for each return (grey, its efficient part black), the minimum-variance portfolio (diamond), the 20 portfolios of
+% three assets with equal weights (circles), the best of them, d*/3 (orange), and the return that the frontier offers at
+% its risk (dashed)
+\mode<all>{\gdef\mvfig#1{\begin{axis}[#1,width=\mvW,height=\mvH,scale only axis,clip mode=individual,xmin=0,xmax=0.21,ymin=-0.56,ymax=0.27,xtick={0,0.05,0.1,0.15,0.2},ytick={-0.5,-0.25,0,0.25},xticklabel style={/pgf/number format/fixed},yticklabel style={/pgf/number format/fixed},xlabel={risk $\sqrt{w^\top\Sigma w}$},ylabel={return $\mu^\top w$}]
+  \addplot[gray!70,thick] table[x=risk,y=ret] {figures/ch1011/frontier.dat};
+  \addplot[black,very thick,restrict expr to domain={\thisrow{eff}}{1:1}] table[x=risk,y=ret] {figures/ch1011/frontier.dat};
+  \draw[orange!85!black,densely dashed,thick,-{Stealth[length=4pt]}] (axis cs:0.0821,0.097) -- (axis cs:0.0821,0.204);
+  \addplot[black,only marks,mark=o,mark size=1.4pt] table[x=risk,y=ret] {figures/ch1011/sel.dat};
+  \addplot[only marks,mark=*,mark size=2.4pt,fill=orange,draw=black] coordinates {(0.0821,0.0899)};
+  \addplot[black,only marks,mark=square*,mark size=1.8pt] table[x=risk,y=ret] {figures/ch1011/assets.dat};
+  \addplot[only marks,mark=diamond*,mark size=3pt,fill=blue!60!black,draw=black] coordinates {(0.0159,-0.0437)};
+  \node[font=\scriptsize,anchor=north west] at (axis cs:0.042,-0.042) {$1$}; \node[font=\scriptsize,anchor=south] at (axis cs:0.087,0.228) {$2$};
+  \node[font=\scriptsize,anchor=north] at (axis cs:0.018,-0.06) {$3$}; \node[font=\scriptsize,anchor=east] at (axis cs:0.169,-0.508) {$4$};
+  \node[font=\scriptsize,anchor=north] at (axis cs:0.121,-0.004) {$5$}; \node[font=\scriptsize,anchor=south] at (axis cs:0.199,0.047) {$6$};
+  \ona{\node[note,anchor=west] (v1) at (axis cs:0.235,0.25) {the six assets (squares), nearly uncorrelated:\\risks from $0.018$ to $0.199$, returns from\\$-0.508$ to $0.222$};
+  \draw[notearrow] (v1.west) to[bend right=15] (axis cs:0.201,0.055);
+  \node[note,anchor=west] (v2) at (axis cs:0.235,0.09) {the frontier (grey): the least risk for each\\return; efficient (black) from the minimum-\\variance portfolio up to asset $2$ alone};
+  \draw[notearrow] (v2.west) to[bend right=20] (axis cs:0.063,0.147);
+  \node[note,anchor=west] (v3) at (axis cs:0.235,-0.08) {the minimum-variance portfolio (diamond),\\$77\%$ in asset $3$: the risk $0.0159$, below that\\of every asset, the least being $0.0183$};
+  \draw[notearrow] (v3.west) to[bend left=10] (axis cs:0.02,-0.04);
+  \node[note,anchor=west] (v4) at (axis cs:0.235,-0.26) {the $20$ portfolios of three assets with equal\\weights (circles): risks from $0.033$ to $0.098$};
+  \draw[notearrow] (v4.west) to[bend left=10] (axis cs:0.078,-0.249);
+  \node[note,anchor=west] (v5) at (axis cs:0.235,-0.43) {the best of them for $q' = 6$, $d^*/3$ (orange): the\\risk $0.082$ and the return $0.090$, where the\\frontier offers $0.210$ at the same risk (dashed)};
+  \draw[notearrow] (v5.west) to[bend right=25] (axis cs:0.086,0.086);}
 \end{axis}}}
-\begin{frame}\ft{The warm state, pictured}
-\ona{Figure~\ref{fig:ch1011:bloch} shows the Bloch sphere of one qubit of the worked portfolio below, with $c^\star = 0.878$. A state reads $1$ with the probability $c$ if its height is $1-2c$, so that the interval $[0,1]$ lies on the $z$ axis, from $\ket0$ at the top to $\ket1$ at the bottom, and the warm state sits at the height $-0.755$ on the meridian in the $x$--$z$ plane. By Lemma~\ref{lem:ch1011:mixer}, it lies on the axis of the mixer, which leaves it in place. The cost layer turns the state of each qubit about the $z$ axis, here by $1.1$ radians along its latitude, and entangles the qubits; the mixer then turns the moved state about the tilted axis, on a circle of angular radius $40^\circ$ about the warm state. With $\varepsilon = 0.25$ the qubit starts instead at $c = 0.75$, on the edge of the allowed band.}
-\ona{\gdef\bsW{0.3\linewidth}}\onp{\gdef\bsW{4.2cm}}
-\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\blochfig{}\end{tikzpicture}
-\caption{The Bloch sphere of qubit $5$ of the worked portfolio, $c_5^\star = 0.878$: the interval $[0,1]$ on the $z$ axis (dashed), the warm state (blue) on the axis of the mixer (black), its latitude, along which the cost layer turns it (grey), the orbit of the mixer from the turned state (red), and the band allowed by $\varepsilon = 0.25$ (orange), with the regularised state (open circle). Dotted: the far side of the sphere.}\label{fig:ch1011:bloch}\end{figure}}
-\onp{\begin{columns}[c]\begin{column}{0.45\textwidth}\centering\begin{tikzpicture}\blochfig{}\end{tikzpicture}\end{column}
-\begin{column}{0.53\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
-    \item Height $1-2c$: the interval $[0,1]$ on the $z$ axis (dashed).
-    \item Qubit $5$, $c_5^\star = 0.878$ (blue), on the axis of the mixer (black): the mixer leaves it in place.
-    \item The cost layer turns it along its latitude (grey); the mixer then turns it about the axis (red).
-    \item $\varepsilon = 0.25$: the band $\frac14\le c\le\frac34$ (orange), the regularised state (open circle).
+\begin{frame}\ft{The frontier, pictured (*)}
+\ona{Figure~\ref{fig:ch1011:frontier} shows six assets whose prices follow geometric Brownian motions for $250$ trading days, with drifts uniform in $[-5\%,5\%]$ and volatilities uniform in $[-20\%,20\%]$, of which only the absolute value matters; $\mu$ and $\Sigma$ are the mean and the covariance of the daily returns, multiplied by $250$. These are the assets of the worked portfolio of Section~\ref{sec:ch1011:warm}. Their risks range from $0.018$ to $0.199$, their returns from $-0.508$ to $0.222$, and their correlations from $-0.093$ to $0.102$. The minimum-variance portfolio holds $77.3\%$ in asset $3$, and its risk, $0.0159$, is below that of every single asset, the least being $0.0183$, of asset $3$. The efficient part of the frontier runs from it to asset $2$ alone, with the risk $0.087$ and the return $0.222$, which minimises \eqref{eq:ch1011:mv} for $q' = qB = 6$. The $20$ portfolios that hold three of the assets with equal weights lie inside the frontier. The best of them for the same risk aversion holds assets $2$, $5$ and $6$: by (a) of \ona{Proposition~\ref{propn:ch1011:mv}}\onp{the proposition}, its risk is at most $0.136$, the average risk of these assets, and it is $0.082$; but its return is $0.090$, where the frontier offers $0.210$ at the same risk. Equal weights and a fixed number of assets make the problem combinatorial, and they cost return. The numbers of this section are computed by \texttt{code/ch1011\_figures.py}.}
+\ona{\gdef\mvW{0.42\linewidth}\gdef\mvH{0.36\linewidth}}\onp{\gdef\mvW{4.4cm}\gdef\mvH{4.2cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\mvfig{}\end{tikzpicture}
+\caption{Six assets in the plane of risk and return (squares): the frontier of the portfolios without short sales (grey, efficient part black), the minimum-variance portfolio (diamond), the $20$ portfolios of three assets with equal weights (circles), and the best of them, $d^*/3$, for $q' = 6$ (orange), with the return that the frontier offers at its risk (dashed).}\label{fig:ch1011:frontier}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\mvfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item Six assets (squares), nearly uncorrelated: risks $0.018$ to $0.199$.
+    \item Minimum variance (diamond): the risk $0.0159$, below every single asset.
+    \item The efficient frontier (black) ends at asset $2$ alone, the optimum for $q' = 6$.
+    \item The $20$ portfolios of three assets with equal weights (circles); the best, $d^*/3$ (orange), returns $0.090$, where the frontier offers $0.210$.
 \end{itemize}\end{column}\end{columns}}
 \end{frame}
-\begin{frame}\ft{Frozen qubits and the regularisation}
-\onp{\footnotesize}
-\begin{lem}\label{lem:ch1011:frozen}
-If $c_i\in\{0,1\}$, every state that the circuit prepares, at every depth and for all angles, is $\ket{c_i}\otimes\ket\varphi$ for a state $\ket\varphi$ of the other qubits, and its measurement returns $x_i = c_i$ with probability one. If every optimal string has $x_i\ne c_i$, no optimal string is ever sampled.
-\end{lem}
-\ona{\emph{Proof.} Then $\theta_i\in\{0,\pi\}$, qubit $i$ starts in $\ket{c_i}$, and $H_{M,i} = -\cos\theta_i\,Z_i$ is diagonal, as is $H_C$. Every gate commutes with $Z_i$, and maps $\ket{c_i}\otimes\ket\varphi$ to a state of the same form. \qed}
 
-\ona{This is the obstruction of \Chap~\chref{C.QAOA}: a coordinate subspace invariant under every layer. A cut $z\in\{\pm1\}^n$, encoded by $x_i = (1-z_i)/2$, is the extreme case, in which every qubit is frozen and nothing moves. The remedy is to keep the angles away from the poles, with a regularisation $\varepsilon\in[0,\frac12]$,}
-\begin{equation}\label{eq:ch1011:eps}
-    \theta_i = 2\arcsin\sqrt{c_i^\varepsilon},\qquad c_i^\varepsilon = \min\{\max\{c_i,\varepsilon\},1-\varepsilon\},
-\end{equation}
-\ona{with the mixer \eqref{eq:ch1011:mixer} built from the same angles. For a cut, $c_i^\varepsilon = \varepsilon$ if $z_i = +1$ and $c_i^\varepsilon = 1-\varepsilon$ if $z_i = -1$: the state is biased towards the cut, but can leave it.}
-\begin{itemize}\setlength\itemsep{0.2em}
-    \item $\varepsilon$ interpolates between the warm start, at $\varepsilon = 0$, and standard QAOA, at $\varepsilon = \frac12$.
-    \item The price of a larger $\varepsilon$: a warm state farther from $c$, and a weaker bound below.
-\end{itemize}
-\end{frame}
-
-\section{The continuous warm start}\label{sec:ch1011:cont}
+\section{The warm state and its mixer}\label{sec:ch1011:warm}
 
 \begin{frame}\ft{A worked portfolio}
 \onp{\footnotesize}
-\ona{As in \citet{egger2021warm}, we choose $B = 3$ of $n = 6$ assets with equal weights, minimising $q\,x^\top\Sigma x-\mu^\top x$ with the risk aversion $q = 2$, and enforce the budget $\boldsymbol1^\top x = B$ by the penalty $\lambda(\boldsymbol1^\top x-B)^2$, $\lambda = 3$. This is \eqref{eq:ch1011:qubo} with}
+\ona{As in \citet{egger2021warm}, we choose $B = 3$ of $n = 6$ assets with equal weights, minimising $q\,x^\top\Sigma x-\mu^\top x$ with the risk aversion $q = 2$ (the problem \eqref{eq:ch1011:sel} of Section~\ref{sec:ch1011:markowitz}), and enforce the budget $\boldsymbol1^\top x = B$ by the penalty $\lambda(\boldsymbol1^\top x-B)^2$, $\lambda = 3$. This is \eqref{eq:ch1011:qubo} with}
 \begin{equation}\label{eq:ch1011:portfolio}
     A = q\Sigma+\lambda\boldsymbol1\boldsymbol1^\top,\qquad b = -\mu-2\lambda B\,\boldsymbol1,\qquad a_0 = \lambda B^2,
 \end{equation}
-\ona{and $A\succeq0$, so that \eqref{eq:ch1011:qp} is convex. The prices of the assets follow geometric Brownian motions for $250$ days, with drifts uniform in $[-5\%,5\%]$ and volatilities uniform in $[-20\%,20\%]$, and $\mu$ and $\Sigma$ are the mean and the covariance of the daily returns, multiplied by $250$; with daily values, as in the source, risk and return would be negligible beside the penalty. The first instance of the generator has
+\ona{and $A\succeq0$, so that \eqref{eq:ch1011:qp} is convex. The prices of the assets follow geometric Brownian motions for $250$ days, with drifts uniform in $[-5\%,5\%]$ and volatilities uniform in $[-20\%,20\%]$, of which only the absolute value matters, and $\mu$ and $\Sigma$ are the mean and the covariance of the daily returns, multiplied by $250$; with daily values, as in the source, risk and return would be negligible beside the penalty. The first instance of the generator has
 \begin{equation*}
     \mu = (-0.039,0.222,-0.049,-0.508,0.006,0.041),\qquad\big(\sqrt{\Sigma_{ii}}\big)_i = (0.041,0.087,0.018,0.173,0.121,0.199).
 \end{equation*}
@@ -167,23 +152,25 @@ The relaxation, solved exactly by enumerating the active sets, has the minimiser
 \begin{equation*}
     c^\star = (0.569,1,0,0,0.878,0.546),
 \end{equation*}
-whose coordinates add up to $2.993$, and $f(c^\star) = -0.1661$. Of the $64$ portfolios, $20$ meet the budget; the best, $d^* = (0,1,0,0,1,1)$, has $F^* = -0.1484$, $0.0177$ above $f(c^\star)$, and the second best lies only $0.0073$ above it. Every portfolio that misses the budget lies at least $2.96$ above $F^*$. The numbers of the continuous warm start are computed by \texttt{code/ch11\_figures.py}.}
+whose coordinates add up to $2.993$, and $f(c^\star) = -0.1661$. Of the $64$ portfolios, $20$ meet the budget; the best, $d^* = (0,1,0,0,1,1)$, has $F^* = -0.1484$, $0.0177$ above $f(c^\star)$, and the second best lies only $0.0073$ above it. Every portfolio that misses the budget lies at least $2.96$ above $F^*$. The numbers of the worked portfolio are computed by \texttt{code/ch11\_figures.py}, and those of its geometry in this section by \texttt{code/ch1011\_figures.py}.}
 \onp{\begin{itemize}\setlength\itemsep{0.2em}
     \item $n = 6$ assets, $B = 3$, $q = 2$, $\lambda = 3$; returns from geometric Brownian motions, annualised.
     \item $c^\star = (0.569,1,0,0,0.878,0.546)$, $f(c^\star) = -0.1661$; $d^* = (0,1,0,0,1,1)$, $F^* = -0.1484$.
     \item $20$ portfolios meet the budget; the second best is $0.0073$ above $F^*$, every other string at least $2.96$.
 \end{itemize}}
 \end{frame}
-% the six qubits of the worked portfolio in the x-z cross-sections of their Bloch spheres: the warm states (blue) at the
-% angles theta_i from the top, the interval [0, 1] on each vertical diameter (dashed), and the states regularised by
-% eps = 0.25 (open red circles), where they differ
+
+% the warm state of the worked portfolio in the x-z cross-sections of the six Bloch spheres: the warm states (blue) at
+% the angles theta_i from the top, the interval [0, 1] on each vertical diameter (dashed), and the moves along the
+% circles to the poles of the optimal bits (green)
 \mode<all>{\gdef\qubitsfig#1{\begin{axis}[#1,width=\qbW,scale only axis,axis equal image,hide axis,xmin=-1.3,xmax=14.8,ymin=-1.3,ymax=1.3,clip=false]
   \pgfplotsinvokeforeach{0,2.7,5.4,8.1,10.8,13.5}{
     \draw[gray!70] (axis cs:##1,0) circle[radius=1];
     \draw[blue!60!black,densely dashed] (axis cs:##1,1) -- (axis cs:##1,-1);
   }
-  \addplot[red!75!black,semithick,-{Stealth[length=3pt]},quiver={u=\thisrow{qx}-\thisrow{px},v=\thisrow{qz}-\thisrow{pz}},restrict expr to domain={abs(\thisrow{qz}-\thisrow{pz})}{0.001:9}] table[x=px,y=pz] {figures/ch11/ws_qubits.dat};
-  \addplot[red!75!black,only marks,mark=o,mark size=1.8pt,restrict expr to domain={abs(\thisrow{qz}-\thisrow{pz})}{0.001:9}] table[x=qx,y=qz] {figures/ch11/ws_qubits.dat};
+  \addplot[green!50!black,very thick,-{Stealth[length=4pt]}] table[x=m1x,y=m1z] {figures/ch1011/moves.dat};
+  \addplot[green!50!black,very thick,-{Stealth[length=4pt]}] table[x=m5x,y=m5z] {figures/ch1011/moves.dat};
+  \addplot[green!50!black,very thick,-{Stealth[length=4pt]}] table[x=m6x,y=m6z] {figures/ch1011/moves.dat};
   \addplot[blue!70!black,only marks,mark=*,mark size=2.2pt] table[x=px,y=pz] {figures/ch11/ws_qubits.dat};
   \node[font=\scriptsize,anchor=north] at (axis cs:0,-1.05) {$0.569$}; \node[font=\scriptsize,anchor=north] at (axis cs:2.7,-1.05) {$1$};
   \node[font=\scriptsize,anchor=north] at (axis cs:5.4,-1.05) {$0$}; \node[font=\scriptsize,anchor=north] at (axis cs:8.1,-1.05) {$0$};
@@ -192,25 +179,179 @@ whose coordinates add up to $2.993$, and $f(c^\star) = -0.1661$. Of the $64$ por
   \node[font=\scriptsize,anchor=south] at (axis cs:5.4,1.05) {$d_3^* = 0$}; \node[font=\scriptsize,anchor=south] at (axis cs:8.1,1.05) {$d_4^* = 0$};
   \node[font=\scriptsize,anchor=south] at (axis cs:10.8,1.05) {$d_5^* = 1$}; \node[font=\scriptsize,anchor=south] at (axis cs:13.5,1.05) {$d_6^* = 1$};
   \node[font=\scriptsize,anchor=east] at (axis cs:-1.1,0.9) {$\ket0$}; \node[font=\scriptsize,anchor=east] at (axis cs:-1.1,-0.9) {$\ket1$};
-  \ona{\node[note,anchor=north west] (k1) at (axis cs:-1.2,-1.9) {the warm states (blue) at the angles $\theta_i$\\from the top, $c_i^\star$ below each sphere and\\the optimal bits $d_i^*$ above: qubits $1$, $5$, $6$\\are fractional};
+  \ona{\node[note,anchor=north west] (k1) at (axis cs:-1.2,-1.9) {the warm states (blue) at the polar angles\\$\theta_i$, with $c_i^\star$ below each sphere and the\\optimal bits $d_i^*$ above: qubits $1$, $5$ and $6$\\are fractional; $2$, $3$ and $4$ sit at the poles\\of their optimal bits already};
   \draw[notearrow] ([xshift=1.5cm]k1.north west) to[bend left=20] (axis cs:0.9,-0.2);
-  \node[note,anchor=north west] (k2) at (axis cs:6.6,-1.9) {qubits $2$, $3$ and $4$ sit at the poles: frozen at $\varepsilon = 0$\\(Lemma~\ref{lem:ch1011:frozen}), and right, since they agree with $d^*$;\\$\varepsilon = 0.25$ moves them to $c = \frac14$ or $\frac34$ (red)};
-  \draw[notearrow] ([xshift=0.8cm]k2.north west) to[bend left=15] (axis cs:8.6,0.6);
-  \draw[notearrow] ([xshift=0.8cm]k2.north west) to[bend right=20] (axis cs:3.2,-0.7);}
+  \node[note,anchor=north west] (k2) at (axis cs:6.6,-1.9) {the moves to the poles of $d^*$ (green): qubit $1$ up by\\$97.9^\circ$ to $\ket0$, qubits $5$ and $6$ down by $41.0^\circ$ and\\$84.7^\circ$ to $\ket1$};
+  \draw[notearrow] ([xshift=2.6cm]k2.north west) to[bend right=20] (axis cs:11.25,-0.9);
+  \draw[notearrow] ([xshift=3.6cm]k2.north west) to[bend right=15] (axis cs:14.2,-0.7);}
 \end{axis}}}
-\begin{frame}\ft{The six qubits, pictured}
-\ona{Figure~\ref{fig:ch1011:qubits} shows the warm states of the six qubits in the $x$--$z$ cross-sections of their Bloch spheres. Qubits $1$, $5$ and $6$ are fractional, with $c^\star = 0.569$, $0.878$ and $0.546$; the optimal portfolio takes assets $5$ and $6$, and leaves asset $1$. Qubits $2$, $3$ and $4$ sit at the poles and, by Lemma~\ref{lem:ch1011:frozen}, are frozen at $\varepsilon = 0$; since they agree with $d^*$, the optimum remains reachable, and the circuit acts only on the other three qubits. With $\varepsilon = 0.25$ the frozen qubits move to $c = \frac14$ or $\frac34$, and qubit $5$ to $\frac34$.}
+\begin{frame}\ft{The warm state, pictured}
+\onp{\footnotesize}
+\ona{QAOA associates each binary variable $x_i$ with a qubit, and its final measurement is a randomised rounding. A warm start replaces the initial state $\ket+^{\otimes n}$ of QAOA by a product state that encodes a point $c\in[0,1]^n$,}
+\begin{equation}\label{eq:ch1011:init}
+    \ket{\phi^\star} = \bigotimes_{i=1}^nR_Y(\theta_i)\ket0,\qquad\theta_i = 2\arcsin\sqrt{c_i}\in[0,\pi],
+\end{equation}
+\ona{where $R_P(\theta) = e^{-i\theta P/2}$ for a Pauli matrix $P$, as in \Chap~\chref{C.PSR}. Qubit $i$ is in the state $\cos(\theta_i/2)\ket0+\sin(\theta_i/2)\ket1$, and reads $1$ with the probability $\sin^2(\theta_i/2) = c_i$, independently of the others. On the Bloch sphere, this state is the point $\boldsymbol n_i = (\sin\theta_i,0,\cos\theta_i)$, at the polar angle $\theta_i$ from $\ket0$ and at the height $\cos\theta_i = 1-2c_i$: the interval $[0,1]$ of the relaxation lies on the vertical diameter, with $c = 0$ at $\ket0$, on top, and $c = 1$ at $\ket1$, below. At $c = \frac12\boldsymbol1$ the state is $\ket+^{\otimes n}$. The continuous warm start, in Section~\ref{sec:ch1011:cont}, takes $c = c^\star$; the rounded warm start, in Section~\ref{sec:ch1011:rounded}, takes $c$ from a cut.}
+
+\ona{Figure~\ref{fig:ch1011:qubits} shows the warm state of the worked portfolio, $c = c^\star$, in the $x$--$z$ cross-sections of its six Bloch spheres. Measured at once, it returns the optimal portfolio $d^*$ with the probability $(1-c_1^\star)c_5^\star c_6^\star = 0.207$. To return $d^*$ with certainty, each qubit would have to move along its circle to the pole of its optimal bit: qubit $1$ up by $\theta_1 = 97.9^\circ$ to $\ket0$, and qubits $5$ and $6$ down by $180^\circ-\theta_5 = 41.0^\circ$ and $180^\circ-\theta_6 = 84.7^\circ$ to $\ket1$; qubits $2$, $3$ and $4$ sit at the poles of their optimal bits already. A circuit that knew $d^*$ would make these moves by the rotations $R_Y(-\theta_1)$, $R_Y(\pi-\theta_5)$ and $R_Y(\pi-\theta_6)$. QAOA knows only $f$, and each of its layers has two angles, shared by all the qubits, for two rotations: the cost layer turns each qubit about the $z$ axis, and the mixer turns it about its warm state. The rest of this section shows which moves the two rotations can make.}
 \ona{\gdef\qbW{0.86\linewidth}}\onp{\gdef\qbW{10.5cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\qubitsfig{}\end{tikzpicture}
-\caption{The six qubits of the worked portfolio in the $x$--$z$ cross-sections of their Bloch spheres: the warm states (blue), with $c_i^\star$ below and $d_i^*$ above each sphere, the interval $[0,1]$ on each vertical diameter (dashed), and the states regularised by $\varepsilon = 0.25$ (red), where they differ.}\label{fig:ch1011:qubits}\end{figure}}
+\caption{The warm state of the worked portfolio in the $x$--$z$ cross-sections of its six Bloch spheres: the warm states (blue), with $c_i^\star$ below and $d_i^*$ above each sphere, the interval $[0,1]$ on each vertical diameter (dashed), and the moves to the poles of the optimal bits (green).}\label{fig:ch1011:qubits}\end{figure}}
 \onp{\begin{center}\begin{tikzpicture}\qubitsfig{}\end{tikzpicture}\end{center}
-\footnotesize\begin{itemize}\setlength\itemsep{0.2em}
-    \item Fractional: qubits $1$, $5$, $6$ ($c^\star = 0.569$, $0.878$, $0.546$); the optimum takes $5$ and $6$.
-    \item At the poles: qubits $2$, $3$, $4$, frozen at $\varepsilon = 0$ but agreeing with $d^*$; $\varepsilon = 0.25$ moves them (red).
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item Qubit $i$ at the height $1-2c_i$ reads $1$ with probability $c_i$; $c = \frac12\boldsymbol1$ gives $\ket+^{\otimes n}$.
+    \item Measured at once, the warm state of the worked portfolio returns $d^*$ with probability $0.207$.
+    \item The moves to $d^*$ (green): qubit $1$ up by $97.9^\circ$, qubits $5$ and $6$ down by $41.0^\circ$ and $84.7^\circ$.
 \end{itemize}}
 \end{frame}
+
+\begin{frame}\ft{The cost layer turns about the $z$ axis}
+\onp{\footnotesize}
+\ona{A layer of QAOA applies $e^{-i\gamma H_C}$, where $H_C\ket x = f(x)\ket x$ for every string $x\in\{0,1\}^n$, and then the mixer. Fix a qubit $i$. For a string $y\in\{0,1\}^{n-1}$ of the other qubits, write $(x_i,y)$ for the string with the bit $x_i$ in position $i$ and the bits of $y$ elsewhere, $\ket\psi\otimes\ket y$ likewise, and}
+\onp{For the bits $y$ of the other qubits, with $f(x_i,y)$ the cost of the string with the bit $x_i$ in position $i$:}
+\begin{equation}\label{eq:ch1011:delta}
+    \Delta_i(y) = f(1,y)-f(0,y) = A_{ii}+b_i+2\sum_{j\ne i}A_{ij}y_j
+\end{equation}
+\ona{for the change of $f$ when $x_i$ is set from $0$ to $1$. The second form follows from \eqref{eq:ch1011:qubo}: the terms of $x^\top Ax+b^\top x$ that contain $x_i$ are $A_{ii}x_i^2+2x_i\sum_{j\ne i}A_{ij}y_j+b_ix_i$, and $x_i^2 = x_i$.}
+\begin{lem}\label{lem:ch1011:cost}
+For every state $\ket\psi$ of qubit $i$ and every $y$, $e^{-i\gamma H_C}(\ket\psi\otimes\ket y) = e^{i\omega}\big(R_Z(-\gamma\Delta_i(y))\ket\psi\big)\otimes\ket y$, with the phase $\omega = -\gamma\big(f(0,y)+\frac12\Delta_i(y)\big)$: in the branch $y$, the cost layer turns the Bloch vector of qubit $i$ about the $z$ axis by the angle $-\gamma\Delta_i(y)$. Hence (a) the cost layer changes the probability of no string; and (b) if the state before the layer is $\ket\psi\otimes\ket\chi$, with $\ket\chi = \sum_y\chi_y\ket y$, and the mixer is $U\otimes V$, with $U$ acting on qubit $i$ and $V$ on the others, then after the layer qubit $i$ has the reduced state
+\begin{equation}\label{eq:ch1011:branches}
+    \rho_i = \sum_y|\chi_y|^2\,UR_Z(-\gamma\Delta_i(y))\ket\psi\bra\psi R_Z(-\gamma\Delta_i(y))^\dagger U^\dagger.
+\end{equation}
+\end{lem}
+\ona{\emph{Proof.} Let $\ket\psi = \psi_0\ket0+\psi_1\ket1$. Then $e^{-i\gamma H_C}(\ket\psi\otimes\ket y) = \big(\psi_0e^{-i\gamma f(0,y)}\ket0+\psi_1e^{-i\gamma f(1,y)}\ket1\big)\otimes\ket y = e^{-i\gamma f(0,y)}\big(\psi_0\ket0+e^{-i\gamma\Delta_i(y)}\psi_1\ket1\big)\otimes\ket y$, and $\mathrm{diag}(1,e^{-i\gamma\Delta}) = e^{-i\gamma\Delta/2}R_Z(-\gamma\Delta)$, since $R_Z(\alpha) = \mathrm{diag}(e^{-i\alpha/2},e^{i\alpha/2})$, which turns the Bloch sphere about the $z$ axis by $\alpha$. (a) $H_C$ is diagonal, so $e^{-i\gamma H_C}$ multiplies each amplitude by a phase. (b) After the cost layer the state is $\sum_y\chi_ye^{i\omega_y}\ket{\psi_y}\otimes\ket y$, with $\ket{\psi_y} = R_Z(-\gamma\Delta_i(y))\ket\psi$. Since the $\ket y$ are orthonormal, its partial trace over the other qubits is $\sum_y|\chi_y|^2\ket{\psi_y}\bra{\psi_y}$; the partial trace is unchanged by $V$, and $U$ conjugates it. \qed}
+
+\ona{For the worked portfolio, \eqref{eq:ch1011:portfolio} gives $\Delta_i(y) = q\Sigma_{ii}+2q\sum_{j\ne i}\Sigma_{ij}y_j-\mu_i+\lambda(2k+1-2B)$, where $k = \sum_{j\ne i}y_j$ is the number of the other assets held: the penalty contributes $-\lambda$ if the others hold $B-1$ assets, and $+\lambda$ if they hold $B$. In the warm state, qubits $2$, $3$ and $4$ hold the bits $1$, $0$ and $0$, and the branches of qubit $5$ are the bits of qubits $1$ and $6$: $00$, $01$, $10$ and $11$, with $k = 1$, $2$, $2$ and $3$, the probabilities $0.196$, $0.236$, $0.258$ and $0.311$, and $\Delta_5 = -8.978$, $-2.980$, $-2.976$ and $3.022$. The cost layer turns qubit $5$ one way when the budget has room for it, and the other way when the budget is full.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item Portfolio: $\Delta_i(y)\approx\lambda(2k+1-2B)$, $k$ other assets held: qubit $5$ turns one way if the budget has room, the other way if it is full.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The mixer turns about the warm state}
+\onp{\footnotesize}
+\ona{The warm start replaces the mixer $-\sum_iX_i$ by}
+\begin{equation}\label{eq:ch1011:mixer}
+    H_M^{(\rm ws)} = \sum_{i=1}^nH_{M,i},\qquad H_{M,i} = \begin{pmatrix}2c_i-1 & -2\sqrt{c_i(1-c_i)}\\ -2\sqrt{c_i(1-c_i)} & 1-2c_i\end{pmatrix} = -\sin\theta_i\,X_i-\cos\theta_i\,Z_i,
+\end{equation}
+\ona{acting on qubit $i$; the two forms agree since $\sin\theta_i = 2\sin\frac{\theta_i}2\cos\frac{\theta_i}2 = 2\sqrt{c_i(1-c_i)}$ and $\cos\theta_i = 1-2\sin^2\frac{\theta_i}2 = 1-2c_i$. \emph{WS-QAOA} of depth $p$, with the angles $\boldsymbol\beta,\boldsymbol\gamma\in\R^p$, prepares}
+\ona{\begin{equation}\label{eq:ch1011:wsqaoa}
+    \ket{\psi_p(\boldsymbol\beta,\boldsymbol\gamma)} = e^{-i\beta_pH_M^{(\rm ws)}}e^{-i\gamma_pH_C}\cdots e^{-i\beta_1H_M^{(\rm ws)}}e^{-i\gamma_1H_C}\ket{\phi^\star},
+\end{equation}}
+\ona{and its energy $F = \bra{\psi_p}H_C\ket{\psi_p}$ is the mean of $f$ over the measured strings, so that $F\ge F^*$. At $c = \frac12\boldsymbol1$, $H_M^{(\rm ws)} = -\sum_iX_i$, and WS-QAOA is standard QAOA; \Chap~\chref{C.QAOA} writes its mixer as $\sum_iX_i$, which replaces $\boldsymbol\beta$ by $-\boldsymbol\beta$.}
+\begin{lem}\label{lem:ch1011:mixer}
+Let $\boldsymbol n_i = (\sin\theta_i,0,\cos\theta_i)$, the Bloch vector of $R_Y(\theta_i)\ket0$, and $\boldsymbol n_i\cdot\boldsymbol\sigma = \sin\theta_iX+\cos\theta_iZ$. Then $H_{M,i} = -\boldsymbol n_i\cdot\boldsymbol\sigma$ has the ground state $R_Y(\theta_i)\ket0$, with the eigenvalue $-1$; $\ket{\phi^\star}$ is the ground state of $H_M^{(\rm ws)}$, with the eigenvalue $-n$; and
+\begin{equation}\label{eq:ch1011:rot}
+    e^{-i\beta H_{M,i}} = \cos\beta\,\one+i\sin\beta\,\boldsymbol n_i\cdot\boldsymbol\sigma = R_Y(\theta_i)\,R_Z(-2\beta)\,R_Y(-\theta_i),
+\end{equation}
+the rotation $R_{\boldsymbol n_i}(-2\beta)$ of the Bloch sphere about the axis through $\boldsymbol n_i$, where $R_{\boldsymbol v}(\alpha) = e^{-i\alpha\,\boldsymbol v\cdot\boldsymbol\sigma/2}$, with $\boldsymbol\sigma = (X,Y,Z)$, turns the sphere by the angle $\alpha$ about the unit vector $\boldsymbol v$, anticlockwise when seen from $\boldsymbol v$, and $R_Z = R_{\boldsymbol e_z}$.
+\end{lem}
+\ona{\emph{Proof.} Since $|\boldsymbol n_i| = 1$, $(\boldsymbol n_i\cdot\boldsymbol\sigma)^2 = \one$, and its eigenvectors are the states with the Bloch vectors $\pm\boldsymbol n_i$, with the eigenvalues $\pm1$. The rotation $R_Y(\theta_i)$ turns the north pole by $\theta_i$ in the $x$--$z$ plane, so $R_Y(\theta_i)\ket0$ has the Bloch vector $\boldsymbol n_i$, and it is the eigenvector of $H_{M,i}$ with the eigenvalue $-1$. The terms of $H_M^{(\rm ws)}$ act on different qubits and commute, so the product of their ground states is the ground state of the sum, with the eigenvalue $-n$. Since $(\boldsymbol n_i\cdot\boldsymbol\sigma)^2 = \one$, the series of the exponential gives the first equality in \eqref{eq:ch1011:rot}. Conjugation by $R_Y(\theta_i)$ turns $Z$ into $\cos\theta_iZ+\sin\theta_iX = \boldsymbol n_i\cdot\boldsymbol\sigma$, so $R_Y(\theta_i)e^{i\beta Z}R_Y(-\theta_i) = e^{i\beta\,\boldsymbol n_i\cdot\boldsymbol\sigma}$, and $e^{i\beta Z} = R_Z(-2\beta)$. \qed}
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item Neither rotation alone moves the warm state: the cost layer keeps every height, and the mixer keeps $\boldsymbol n_i$ in place.
+    \ona{\item On hardware, two extra rotations $R_Y(\pm\theta_i)$ for each qubit and layer.}
+\end{itemize}
+\end{frame}
+
+% the Bloch sphere of qubit 5 of the worked portfolio, orthographic, azimuth 30 and elevation -15 degrees: the interval
+% [0, 1] on the z axis (dashed blue), the warm state (blue) on the axis of the mixer (black), its latitude (grey), the turn
+% of the cost layer along it in the branch of d* (thick grey), the orbit of the mixer through |1> (red), and the turn of
+% the mixer onto |1> (thick red)
+\mode<all>{\gdef\blochfig#1{\begin{axis}[#1,width=\bsW,height=\bsW,scale only axis,axis equal image,hide axis,xmin=-1.3,xmax=1.3,ymin=-1.3,ymax=1.3,clip=false]
+  \draw[gray!60,thin] (axis cs:0,0) circle[radius=1];
+  \addplot[gray!60,thin] table[x=eqfu,y=eqfv] {figures/ch1011/bloch.dat};
+  \addplot[gray!60,thin,densely dotted] table[x=eqbu,y=eqbv] {figures/ch1011/bloch.dat};
+  \addplot[gray!60,thin] table[x=merfu,y=merfv] {figures/ch1011/bloch.dat};
+  \addplot[gray!60,thin,densely dotted] table[x=merbu,y=merbv] {figures/ch1011/bloch.dat};
+  \draw[blue!60!black,densely dashed,thick] (axis cs:0,0.96593) -- (axis cs:0,-0.96593);
+  \draw[blue!60!black,thick] (axis cs:-0.03,0.48296) -- (axis cs:0.03,0.48296); \draw[blue!60!black,thick] (axis cs:-0.03,-0.48296) -- (axis cs:0.03,-0.48296);
+  \draw[blue!60!black,thick] (axis cs:-0.03,0) -- (axis cs:0.03,0);
+  \addplot[gray!70,thin] table[x=latfu,y=latfv] {figures/ch1011/bloch.dat};
+  \addplot[gray!70,thin,densely dotted] table[x=latbu,y=latbv] {figures/ch1011/bloch.dat};
+  \addplot[red!75!black,thin] table[x=orbfu,y=orbfv] {figures/ch1011/bloch.dat};
+  \draw[black,densely dotted] (axis cs:0.32781,0.58240) -- (axis cs:-0.32781,-0.58240);
+  \draw[black,thick] (axis cs:-0.32781,-0.58240) -- (axis cs:-0.40977,-0.72800);
+  \addplot[gray!50!black,very thick,-{Stealth[length=5pt]}] table[x=turnfu,y=turnfv] {figures/ch1011/bloch.dat};
+  \addplot[red!75!black,very thick,-{Stealth[length=5pt]}] table[x=mixfu,y=mixfv] {figures/ch1011/bloch.dat};
+  \fill[blue!70!black] (axis cs:-0.32781,-0.58240) circle (2.2pt);
+  \fill[gray!50!black] (axis cs:0.37152,-0.58954) circle (1.6pt);
+  \fill[red!75!black] (axis cs:0,-0.96593) circle (2pt);
+  \fill[black] (axis cs:0,0.96593) circle (1.3pt);
+  \node[font=\scriptsize,anchor=south] at (axis cs:0,1.0) {$\ket0$, $c = 0$};
+  \node[font=\scriptsize,anchor=north] at (axis cs:0,-1.0) {$\ket1$, $c = 1$};
+  \ona{\node[note,anchor=west] (b1) at (axis cs:1.35,1.2) {the interval $[0,1]$ on the $z$ axis (dashed): a\\state at the height $1-2c$ reads $1$ with\\probability $c$; ticks at $c = \frac14,\frac12,\frac34$};
+  \draw[notearrow] (b1.west) to[bend right=15] (axis cs:0.04,0.5);
+  \node[note,anchor=west] (b2) at (axis cs:1.35,0.6) {the warm state of qubit $5$, $c_5^\star = 0.878$, at the\\polar angle $139.0^\circ$ (blue), on the axis of the\\mixer (black), which leaves it in place};
+  \draw[notearrow] (b2.west) to[bend left=25] (axis cs:-0.30,-0.55);
+  \node[note,anchor=west] (b3) at (axis cs:1.35,0.0) {the cost layer turns it about $z$ by $64.5^\circ$, along\\its latitude (grey): the height, and the probability\\$0.878$, do not change, but it now lies $41.0^\circ$\\from the axis, as far as $\ket1$};
+  \draw[notearrow] (b3.west) to[bend right=10] (axis cs:0.05,-0.52);
+  \node[note,anchor=west] (b4) at (axis cs:1.35,-0.65) {the mixer turns it about the axis by $64.5^\circ$, on\\the circle through $\ket1$ (red): the move of\\qubit $5$ in Fig.~\ref{fig:ch1011:qubits}};
+  \draw[notearrow] (b4.west) to[bend left=10] (axis cs:0.30,-0.85);
+  \node[note,anchor=west] (b5) at (axis cs:1.35,-1.2) {the warm state, the turned state and $\ket1$: an\\equilateral spherical triangle, with sides of $41.0^\circ$};
+  \draw[notearrow] (b5.west) to[bend left=10] (axis cs:0.06,-0.97);}
+\end{axis}}}
+\begin{frame}\ft{Two rotations, pictured}
+\ona{Figure~\ref{fig:ch1011:bloch} makes the move of qubit $5$ of Fig.~\ref{fig:ch1011:qubits} with the two rotations, in the branch in which the other qubits hold the bits of $d^*$, where $\Delta_5 = -2.980$. The warm state $\boldsymbol n_5$, at the polar angle $\theta_5 = 139.0^\circ$, lies on the axis of the mixer. The cost layer with $\gamma = 0.378$ turns it about the $z$ axis by $-\gamma\Delta_5 = 1.126$, or $64.5^\circ$, along its latitude. Its height, and with it the probability $0.878$ of reading $1$, do not change, but it now lies $41.0^\circ$ from the axis of the mixer, as far as $\ket1$ does. The mixer turns every point about that axis on a circle; with $\beta = 0.563$ it turns the state by $2\beta = 64.5^\circ$ on the circle through $\ket1$, and lands it there. The warm state, the turned state and $\ket1$ are $41.0^\circ$ from one another, the vertices of an equilateral spherical triangle, and the mixer turns by the same angle as the cost layer. The next proposition shows that this is no accident.}
+\ona{\gdef\bsW{0.3\linewidth}}\onp{\gdef\bsW{4.2cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\blochfig{}\end{tikzpicture}
+\caption{Two rotations on the Bloch sphere of qubit $5$ of the worked portfolio, $c_5^\star = 0.878$, in the branch of $d^*$: the interval $[0,1]$ on the $z$ axis (dashed), the warm state (blue) on the axis of the mixer (black), the turn of the cost layer along its latitude (grey), and the turn of the mixer onto $\ket1$ (red), on its circle about the axis. Dotted: the far side of the sphere.}\label{fig:ch1011:bloch}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.45\textwidth}\centering\begin{tikzpicture}\blochfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.53\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item Qubit $5$, $c_5^\star = 0.878$ (blue), on the axis of the mixer (black); the branch of $d^*$, $\Delta_5 = -2.980$.
+    \item $\gamma = 0.378$ turns it by $64.5^\circ$ about $z$ (grey): the same height, now $41.0^\circ$ from the axis.
+    \item $\beta = 0.563$ turns it by $64.5^\circ$ about the axis (red), onto $\ket1$.
+    \item Warm state, turned state, $\ket1$: an equilateral spherical triangle.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\begin{frame}\ft{What one layer can do for one qubit}
+\onp{\footnotesize}
+\ona{The angular distance of two points of the Bloch sphere is the angle between them, and the polar angle of a point is its angular distance from $\ket0$, at $\boldsymbol e_z$; $\ket1$ is at $-\boldsymbol e_z$.}
+\begin{propn}\label{propn:ch1011:reach}
+Let a qubit have the Bloch vector $\boldsymbol n = (\sin\theta,0,\cos\theta)$, $0<\theta<\pi$, so that it reads $1$ with the probability $c = \sin^2(\theta/2)$. Turn it by $R_Z(\varphi)$, and then by $R_{\boldsymbol n}(\alpha)$. (a) The turned state lies at the angular distance $\rho$ from $\boldsymbol n$, where $\cos\rho = \cos^2\theta+\sin^2\theta\cos\varphi$; as $\alpha$ varies, its polar angle takes every value from $|\theta-\rho|$ to $\min\{\theta+\rho,2\pi-\theta-\rho\}$, and no other. (b) Some $\alpha$ carries it to $\ket1$ if and only if $\cos\varphi = 1-\frac1{2c}$; such a $\varphi$ exists if and only if $c\ge\frac14$, and then $\alpha = -\varphi$ does. (c) Some $\alpha$ carries it to $\ket0$ if and only if $\cos\varphi = 1-\frac1{2(1-c)}$; such a $\varphi$ exists if and only if $c\le\frac34$, and then $\alpha = \varphi$ does.
+\end{propn}
+\ona{\emph{Proof.} (a) The turned state is $\boldsymbol p = (\sin\theta\cos\varphi,\sin\theta\sin\varphi,\cos\theta)$, and $\cos\rho = \boldsymbol n\cdot\boldsymbol p = \sin^2\theta\cos\varphi+\cos^2\theta$. The rotations about $\boldsymbol n$ carry $\boldsymbol p$ around the circle of the points at the angular distance $\rho$ from $\boldsymbol n$. The polar angle of a point is its angular distance from $\ket0$, which is $\theta$ from $\boldsymbol n$, and its distance from $\ket1$ is $\pi$ minus it; by the triangle inequality for angular distances, the polar angle of a point of the circle is at least $|\theta-\rho|$ and at most $\pi-|\pi-\theta-\rho| = \min\{\theta+\rho,2\pi-\theta-\rho\}$. Both bounds are attained where the circle meets the great circle through $\ket0$ and $\boldsymbol n$, and every value between them is attained by continuity. (b) $\ket1$ lies at the angular distance $\pi-\theta$ from $\boldsymbol n$, and so on the circle if and only if $\rho = \pi-\theta$, that is, $\cos^2\theta+\sin^2\theta\cos\varphi = -\cos\theta$. Dividing by $\sin^2\theta = (1-\cos\theta)(1+\cos\theta)$ gives $\cos\varphi = -\cos\theta/(1-\cos\theta) = 1-\frac1{2c}$, since $\cos\theta = 1-2c$; this lies in $[-1,1]$ if and only if $c\ge\frac14$. Then $\boldsymbol p$, at the polar angle $\theta$, lies at $\pi-\theta$ from $\ket1$ too: $\ket1$, $\boldsymbol n$ and $\boldsymbol p$ are pairwise at the same distance. The linear map with $-\boldsymbol e_z\mapsto\boldsymbol n\mapsto\boldsymbol p\mapsto-\boldsymbol e_z$ therefore preserves their inner products, and, a cyclic permutation being even, it is a rotation $T$; if the three lie on a great circle, $T$ is the rotation by $120^\circ$ about its normal. Seen from $\ket1$, the turn $R_Z(\varphi)$ is the rotation by $-\varphi$ about $-\boldsymbol e_z$, which carries $\boldsymbol n$ to $\boldsymbol p$. Conjugation by $T$ turns it into the rotation $R_{\boldsymbol n}(-\varphi)$, which carries $T\boldsymbol n = \boldsymbol p$ to $T\boldsymbol p = \ket1$. (c) The same argument with $\ket0$, at the distance $\theta$ from $\boldsymbol n$, gives $\cos\varphi = \cos\theta/(1+\cos\theta) = 1-\frac1{2(1-c)}$, which lies in $[-1,1]$ if and only if $c\le\frac34$; seen from $\ket0$, the turn is by $+\varphi$, and so $\alpha = \varphi$. \qed}
+
+\ona{In the circuit, $\varphi = -\gamma\Delta_i(y)$ in the branch $y$, by Lemma~\ref{lem:ch1011:cost}, and $\alpha = -2\beta$, so that a layer carries qubit $i$ to $\ket1$ if $\beta\equiv\varphi/2$ and to $\ket0$ if $\beta\equiv-\varphi/2$, modulo $\pi$. At $c = \frac12$, the turn is a quarter turn, $\varphi = \pm\pi/2$, as in standard QAOA. From $c<\frac14$ no layer carries a qubit to $\ket1$, and from $c>\frac34$ none carries it to $\ket0$. At $c = \frac14$, reaching $\ket1$ takes a half turn about the $z$ axis, $\varphi = \pi$, and then a half turn about $\boldsymbol n$, $\beta = \pi/2$; the rounded warm start of Section~\ref{sec:ch1011:rounded} builds the half turn about the $z$ axis into its mixer. On the worked portfolio, in the branch of $d^*$, the moves of qubits $1$, $5$ and $6$ need the following angles:}
+\ona{\begin{center}\small\begin{tabular}{cccccc}
+qubit & to & $\varphi$ & $\Delta_i$ & $\gamma$ & $\beta$\\\hline
+$1$ & $\ket0$ & $99.2^\circ$ & $3.044$ & $-0.569$ & $2.276$\\
+$5$ & $\ket1$ & $64.5^\circ$ & $-2.980$ & $0.378$ & $0.563$\\
+$6$ & $\ket1$ & $85.1^\circ$ & $-2.963$ & $0.501$ & $0.743$
+\end{tabular}\end{center}}
+
+\ona{No pair of angles makes all three moves, and none makes a move in every branch at once: at the angles of qubit $5$, the other branches of \eqref{eq:ch1011:branches} turn qubit $5$ by other angles, and it reads $1$ with the probability $0.821$, less than the $0.878$ of the warm state; the optimum has the probability $0.299$. The best angles of depth one, $\beta = 0.329$ and $\gamma = 0.746$, give the optimum the probability $0.378$; yet qubits $1$, $5$ and $6$ then read their optimal bits with the probabilities $0.444$, $0.863$ and $0.531$, close to the $0.431$, $0.878$ and $0.546$ of the warm state. The best layer does not move the qubits towards $d^*$, but correlates them through the branches: the budget is met with the probability $0.877$, against $0.471$ in the warm state. The reduced states of qubits $1$, $5$ and $6$ have Bloch vectors of the lengths $0.546$, $0.797$ and $0.543$, inside the ball: the qubits are entangled. The numbers of this section are computed by \texttt{code/ch1011\_figures.py}.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item In the circuit, $\varphi = -\gamma\Delta_i(y)$ and $\alpha = -2\beta$: to $\ket1$ if $\beta\equiv\varphi/2$, to $\ket0$ if $\beta\equiv-\varphi/2$ (mod $\pi$).
+    \item $c = \frac12$: a quarter turn. $c = \frac14$: a half turn about $z$, then $\beta = \pi/2$, as in the rounded warm start.
+    \item Worked portfolio: qubits $1$, $5$, $6$ need $\gamma = -0.569$, $0.378$, $0.501$; no single layer makes all the moves.
+    \item The best layer, $\beta = 0.329$, $\gamma = 0.746$: the optimum $0.207\to0.378$, the budget $0.471\to0.877$, but the qubits read their bits with nearly the warm probabilities: it correlates them.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Frozen qubits and the regularisation}
+\onp{\footnotesize}
+\begin{lem}\label{lem:ch1011:frozen}
+If $c_i\in\{0,1\}$, every state that the circuit prepares, at every depth and for all angles, is $\ket{c_i}\otimes\ket\varphi$ for a state $\ket\varphi$ of the other qubits, and its measurement returns $x_i = c_i$ with probability one. If every optimal string has $x_i\ne c_i$, no optimal string is ever sampled.
+\end{lem}
+\ona{\emph{Proof.} Then $\theta_i\in\{0,\pi\}$, qubit $i$ starts in $\ket{c_i}$, and $H_{M,i} = -\cos\theta_i\,Z_i$ is diagonal, as is $H_C$. Every gate commutes with $Z_i$, and maps $\ket{c_i}\otimes\ket\varphi$ to a state of the same form. \qed}
+
+\ona{Geometrically, a qubit at a pole lies on the $z$ axis, about which the cost layer turns, and its mixer $-\cos\theta_i\,Z_i$ turns about the same axis: no layer moves it. This is the obstruction of \Chap~\chref{C.QAOA}: a coordinate subspace invariant under every layer. A cut $z\in\{\pm1\}^n$, encoded by $x_i = (1-z_i)/2$, is the extreme case, in which every qubit is frozen and nothing moves. The remedy is to keep the angles away from the poles, with a regularisation $\varepsilon\in[0,\frac12]$,}
+\begin{equation}\label{eq:ch1011:eps}
+    \theta_i = 2\arcsin\sqrt{c_i^\varepsilon},\qquad c_i^\varepsilon = \min\{\max\{c_i,\varepsilon\},1-\varepsilon\},
+\end{equation}
+\ona{with the mixer \eqref{eq:ch1011:mixer} built from the same angles. For a cut, $c_i^\varepsilon = \varepsilon$ if $z_i = +1$ and $c_i^\varepsilon = 1-\varepsilon$ if $z_i = -1$: the state is biased towards the cut, but can leave it. On the worked portfolio, $\varepsilon = 0.25$ moves qubit $2$ to $c = \frac34$, qubits $3$ and $4$ to $\frac14$, and qubit $5$ to $\frac34$. By Proposition~\ref{propn:ch1011:reach}, one layer can carry a qubit from $c^\varepsilon\in\{\varepsilon,1-\varepsilon\}$ to the opposite pole only if $\varepsilon\ge\frac14$.}
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item $\varepsilon$ interpolates between the warm start, at $\varepsilon = 0$, and standard QAOA, at $\varepsilon = \frac12$.
+    \item The price of a larger $\varepsilon$: a warm state farther from $c$, and a weaker bound below.
+    \item One layer can carry a qubit from $c^\varepsilon\in\{\varepsilon,1-\varepsilon\}$ to the opposite pole only if $\varepsilon\ge\frac14$.
+\end{itemize}
+\end{frame}
+
+\section{The continuous warm start}\label{sec:ch1011:cont}
+
 \begin{frame}\ft{The warm state as a rounding}
 \onp{\footnotesize}
+\ona{The continuous warm start takes $c = c^\star$, the minimiser of \eqref{eq:ch1011:qp}, in \eqref{eq:ch1011:init} and \eqref{eq:ch1011:mixer}. Its first guarantee is that of the rounding performed by measuring the warm state.}
 \begin{propn}\label{propn:ch1011:round}
 Let $x_1,\dots,x_n$ be independent, with $\mathrm{Pr}[x_i = 1] = c_i$. Then
 \begin{equation}\label{eq:ch1011:round}
@@ -501,7 +642,7 @@ For a cut $z$ and $\varepsilon\in(0,\frac12)$, let $c_i = \varepsilon$ if $z_i =
 \end{equation}
 with $\boldsymbol n_i' = (-\sin\theta_i,0,\cos\theta_i)$: a rotation of each qubit by $2\beta$ about the axis through $\boldsymbol n_i'$, the mirror image of its warm state $\boldsymbol n_i = (\sin\theta_i,0,\cos\theta_i)$ in the $z$ axis.
 \end{defn}
-\ona{The second form in \eqref{eq:ch1011:modmixer} follows as in Lemma~\ref{lem:ch1011:mixer}: conjugation by $R_Y(-\theta_i)$ turns $Z$ into $\boldsymbol n_i'\cdot\boldsymbol\sigma$, and $R_Z(-2\beta) = e^{i\beta Z}$. Unlike the continuous warm start, the warm state is not an eigenstate of this mixer, so that the mixer moves it even when $\gamma = 0$.}
+\ona{The second form in \eqref{eq:ch1011:modmixer} follows as in Lemma~\ref{lem:ch1011:mixer}: conjugation by $R_Y(-\theta_i)$ turns $Z$ into $\boldsymbol n_i'\cdot\boldsymbol\sigma$, and $R_Z(-2\beta) = e^{i\beta Z}$. Unlike the continuous warm start, the warm state is not an eigenstate of this mixer, so that the mixer moves it even when $\gamma = 0$. Since $\boldsymbol n_i' = R_Z(\pi)\boldsymbol n_i$, the modified mixer turns the sphere as $R_Z(\pi)R_{\boldsymbol n_i}(-2\beta)R_Z(-\pi)$: it is the warm mixer between two half turns about the $z$ axis. By Proposition~\ref{propn:ch1011:reach}, at $c_i = \frac14$ the first of them is the turn that a cost layer would have to supply to carry the qubit to the opposite pole.}
 \end{frame}
 % the GW vectors of the worked graph, which lie on a circle since the SDP solution has rank two (red: z_i = +1 in the
 % warm cut, blue: z_i = -1), a hyperplane (dashed) with its normal r that produces the warm cut, and a ring of the
@@ -549,7 +690,7 @@ with $\boldsymbol n_i' = (-\sin\theta_i,0,\cos\theta_i)$: a rotation of each qub
 \begin{frame}\ft{The warm start keeps the guarantee}
 \onp{\footnotesize}
 \begin{propn}\label{propn:ch1011:gw}
-Let $\varepsilon = \frac14$. The circuit of depth one with $\gamma = 0$ and $\beta = \pi/2$ prepares, up to a phase, the computational basis state of $-z$, which is the cut $z$ with its sides exchanged. Hence, for every depth $p$, the largest expected cut $\overline C_p(z)$ of the circuit of depth $p$ over its $2p$ angles satisfies $\overline C_p(z)\ge C(z)$. If, moreover, the weights are non-negative and $z$ is drawn by the random hyperplane from an optimal solution of \eqref{eq:ch1011:sdp}, of value $\mathrm{SDP}$, then
+Let $\varepsilon = \frac14$. The circuit of depth one with $\gamma = 0$ and $\beta = \pi/2$ prepares, up to a phase, the computational basis state of $-z$, which is the cut $z$ with its sides exchanged. Hence, for every depth $p$, the supremum $\overline C_p(z)$ of the expected cut of the circuit of depth $p$ over its $2p$ angles satisfies $\overline C_p(z)\ge C(z)$. If, moreover, the weights are non-negative and $z$ is drawn by the random hyperplane from an optimal solution of \eqref{eq:ch1011:sdp}, of value $\mathrm{SDP}$, then
 \begin{equation}\label{eq:ch1011:gwchain}
     \mathrm{OPT}\ \ge\ \mathbb E_z\,\overline C_p(z)\ \ge\ \mathbb E_z\,C(z)\ \ge\ \alpha_{\rm GW}\,\mathrm{SDP}\ \ge\ \alpha_{\rm GW}\,\mathrm{OPT},
 \end{equation}
