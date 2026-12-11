@@ -9,21 +9,84 @@
 \lecture{Applications: Variational Solvers for Markowitz Portfolio Management}{Lect13}
 \chapter{Applications: Variational Solvers for Markowitz Portfolio Management}\label{C.Portfolio}
 
-\ona{This \chap{} takes the portfolio problem of \citet{Markowitz1952}, the running example of \Chap~\chref{C.WSContinuous}, and treats it as an application, following the survey \citep{abbas2024challenges}. We picture the frontier of the worked portfolio of \Chap~\chref{C.WSContinuous}, and the penalty that turns its budget into a QUBO, and we determine the least penalty that works. We picture the mixers that keep the budget instead, on the graph of the feasible portfolios, with their spectra and the preparation of their initial state. We compare six variational solvers on the worked portfolio and on $100$ random ones. Finally, we ask what the exact solution is worth when, as always in practice, the means and the covariances are estimated from data. The numbers of this \chap{} are computed by \texttt{code/ch13\_figures.py}.}
+\ona{This \chap{} treats the construction of portfolios as an application. The prices of assets are stochastic processes, and an investor who holds a portfolio over time solves a problem of stochastic control. \citet{merton1969lifetime,merton1971optimum} posed it in continuous time, and found that, in the simplest model of prices, the answer is a portfolio of the kind proposed by \citet{Markowitz1952}. The model of Markowitz, the running example of \Chap~\chref{C.WSContinuous}, replaces the processes by the means and the covariance matrix of the returns over one period, which was all that could be estimated and computed at the time. Section~\ref{sec:ch13:construction} introduces the processes and the problem of Merton, and explains how the covariance matrix arises from them; Section~\ref{sec:ch13:mv} recalls the model of Markowitz and the three levels at which the survey of \citet{abbas2024challenges} places the problems of practice. Sections~\ref{sec:ch13:encoding}--\ref{sec:ch13:worth} follow that survey. We picture the frontier of the worked portfolio of \Chap~\chref{C.WSContinuous} and the penalty that turns its budget into a QUBO, and we determine the least penalty that works. We picture the mixers that keep the budget instead, on the graph of the feasible portfolios, with their spectra and the preparation of their initial state. We compare six variational solvers on the worked portfolio and on $100$ random ones, and we ask what the exact solution is worth when, as always in practice, the means and the covariances are estimated from data. Section~\ref{sec:ch13:sde} returns to the processes. It summarises two recent results of \citet{bravyi2026stochastic,bravyi2026noise} on quantum algorithms for stochastic differential equations with a quadratic drift, and explains how they could be applied to the construction of portfolios with stochastic processes proper, and at what cost. The numbers of this \chap{} are computed by \texttt{code/ch13\_figures.py}, and those of Section~\ref{sec:ch13:sde} by \texttt{code/ch13\_sde.py}.}
 
-\section{Mean--variance portfolio selection}
+\section{Portfolio construction}\label{sec:ch13:construction}
 
-\begin{frame}\ft{Level 1: Markowitz}
+\begin{frame}\ft{Prices as stochastic processes}
 \onp{\footnotesize}
-\ona{Modern portfolio theory \citep{Markowitz1952} formalises diversification as a mean--variance trade-off. A risk-averse investor in a one-period frictionless market chooses fractions $x \in \R^N$ of a budget to invest in $N$ assets with estimated expected returns $\mu \in \R^N$ and positive semidefinite covariance $\Sigma \in \R^{N\times N}$. Three equivalent formulations:}
+\ona{An asset is held over time, and its price moves in a way that cannot be predicted. \citet{bachelier1900theory} modelled the prices of bonds on the Paris exchange by what is now called a Brownian motion; \citet{osborne1959brownian} observed that it is the logarithm of a price whose increments look Gaussian and independent; and the calculus of \citet{ito1944stochastic} provided the language in which such models are written, as stochastic differential equations. In the standard model, the prices $S_1,\dots,S_N$ of $N$ assets follow a geometric Brownian motion,}
+\begin{equation}\label{eq:ch13:gbm}
+    dS_i(t) = \mu_iS_i(t)\,dt+S_i(t)\sum_{k=1}^N\sigma_{ik}\,dW_k(t),\qquad i = 1,\dots,N,
+\end{equation}
+\ona{where $W_1,\dots,W_N$ are independent Wiener processes, $\mu\in\R^N$ are the drifts, and the matrix $\sigma$ collects the volatilities. It is the model in which \citet{black1973pricing} priced options, and in which the worked portfolio of \Chap~\chref{C.WSContinuous} was simulated.}
+\begin{lem}\label{lem:ch13:gbm}
+Under \eqref{eq:ch13:gbm}, the log-returns $\log S(t+h)-\log S(t)$ over disjoint periods of length $h$ are independent and Gaussian, with the mean $(\mu-\frac12\mathrm{diag}\,\Sigma)\,h$ and the covariance $\Sigma h$, where $\Sigma = \sigma\sigma^\top$.
+\end{lem}
+\ona{\emph{Proof.} By the formula of It\^o, $d\log S_i = dS_i/S_i-\frac12(dS_i)^2/S_i^2 = (\mu_i-\frac12\Sigma_{ii})\,dt+\sum_k\sigma_{ik}\,dW_k$, since $(dS_i)^2 = S_i^2\sum_k\sigma_{ik}^2\,dt$. The coefficients are constant, so that the integral over $[t,t+h]$ is $(\mu_i-\frac12\Sigma_{ii})h+\sum_k\sigma_{ik}(W_k(t+h)-W_k(t))$, and the increments of $W$ over disjoint periods are independent and Gaussian, with the covariance $h\one$. \qed}
+
+\ona{In this model, the means and the covariance of the returns over a period are all there is to know about the process, and they are the same for every period. Richer models give this up. Interest rates and spreads revert to a mean, as in the process of \citet{uhlenbeck1930theory}, which \citet{vasicek1977equilibrium} used for the short rate; volatility is itself random \citep{heston1993}; prices jump \citep{merton1976option}; and correlations change with the state of the market. In each of these, the distribution of the returns over the next period depends on the present state.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item \citet{bachelier1900theory} modelled prices by Brownian motions, \citet{osborne1959brownian} log-prices, and \citet{ito1944stochastic} supplied the calculus.
+    \item By the formula of It\^o, $d\log S_i = (\mu_i-\frac12\Sigma_{ii})\,dt+\sum_k\sigma_{ik}\,dW_k$ has constant coefficients.
+    \item In models with mean reversion, random volatility or jumps, the next period depends on the present state.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{The problem of Merton}
+\onp{\footnotesize}
+\ona{An investor holds the wealth $X(t)$, the fraction $w_i(t)$ of it in the asset $i$ and the rest in a riskless asset with the interest rate $r$, and rebalances continuously. Under \eqref{eq:ch13:gbm}, the wealth evolves as}
+\begin{equation}\label{eq:ch13:wealth}
+    dX = X\big(r+w^\top(\mu-r\boldsymbol1)\big)\,dt+X\,w^\top\sigma\,dW,
+\end{equation}
+\ona{and the investor maximises the expected utility $\mathbb E\,U(X(T))$ at the horizon $T$, with a constant relative risk aversion $\eta>0$, $\eta\ne1$, that is, with $U(x) = x^{1-\eta}/(1-\eta)$.}
+\begin{propn}[\citet{merton1969lifetime,merton1971optimum}]\label{propn:ch13:merton}
+If $\Sigma = \sigma\sigma^\top$ is invertible, the optimal fractions are constant in time and in wealth:
+\begin{equation}\label{eq:ch13:merton}
+    w^* = \frac1\eta\,\Sigma^{-1}(\mu-r\boldsymbol1).
+\end{equation}
+\end{propn}
+\ona{\emph{Proof.} The value function $V(t,x)$, the largest expected utility from the wealth $x$ at the time $t$, satisfies the equation of Hamilton, Jacobi and Bellman,
+\begin{equation*}
+    V_t+\max_w\Big(x\big(r+w^\top(\mu-r\boldsymbol1)\big)V_x+\tfrac12x^2\,w^\top\Sigma w\,V_{xx}\Big) = 0,\qquad V(T,x) = U(x).
+\end{equation*}
+Try $V(t,x) = g(t)\,U(x)$ with $g>0$. Then $V_x = gx^{-\eta}$ and $V_{xx} = -\eta gx^{-\eta-1}<0$, so that the maximand is a concave quadratic function of $w$, maximised where $x(\mu-r\boldsymbol1)V_x+x^2\Sigma wV_{xx} = 0$, that is, at \eqref{eq:ch13:merton}. Substituting it, every term becomes a multiple of $gx^{1-\eta}$, and the equation becomes $g'+(1-\eta)\big(r+\frac1{2\eta}(\mu-r\boldsymbol1)^\top\Sigma^{-1}(\mu-r\boldsymbol1)\big)g = 0$ with $g(T) = 1$, whose solution is an exponential, and positive. That this $V$ is the value function, and \eqref{eq:ch13:merton} the optimal control, follows by a verification argument \citep{merton1971optimum}. \qed}
+
+\ona{The fractions \eqref{eq:ch13:merton} maximise $w^\top(\mu-r\boldsymbol1)-\frac\eta2w^\top\Sigma w$, the second formulation of the problem of Markowitz in Section~\ref{sec:ch13:mv}, with the risk aversion $\eta$ and the rest of the wealth in the riskless asset. For prices that follow \eqref{eq:ch13:gbm}, and an investor with a constant relative risk aversion, the problem over time therefore reduces to a problem of Markowitz for one short period, solved once, with the portfolio rebalanced to keep the fractions. When the drifts and the volatilities depend on a state variable, such as an interest rate that reverts to its mean, \citet{merton1973intertemporal} showed that the optimal fractions add to \eqref{eq:ch13:merton} a demand that hedges against changes of the state, and this demand depends on the dynamics of the state, not only on the covariance of the returns.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item In the equation of Hamilton, Jacobi and Bellman, $V = g(t)U(x)$ makes the maximand a concave quadratic function of $w$.
+    \item The fractions solve the problem of Markowitz with the risk aversion $\eta$, for one short period, once.
+    \item Coefficients that depend on a state add a hedging demand, which depends on the dynamics of the state \citep{merton1973intertemporal}.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{From processes to a covariance matrix}
+\onp{\footnotesize}
+\ona{\citet{Markowitz1952} posed the problem for a single period, with the means and the covariance matrix of the returns as its only data. In 1952 this was all that could be estimated and computed: stochastic calculus entered the theory of portfolios with \citet{merton1969lifetime}, seventeen years later. Even the covariance matrix was a burden. For $N$ assets it has $N(N+1)/2$ entries to be estimated, and the quadratic program had to be solved on the earliest computers. \citet{sharpe1963simplified} therefore proposed the single-index model, in which the return of the asset $i$ is $a_i+b_iI+c_i$, with an index $I$ common to all assets and independent residuals $c_i$ of the variances $Q_i$, so that}
+\begin{equation}\label{eq:ch13:sharpe}
+    \Sigma = \sigma_I^2\,bb^\top+\mathrm{diag}(Q_1,\dots,Q_N),
+\end{equation}
+\ona{with $3N+2$ numbers to estimate in place of $N(N+3)/2$, and a quadratic program that is much cheaper to solve. Lemma~\ref{lem:ch13:gbm} and Proposition~\ref{propn:ch13:merton} justify the covariance matrix after the fact, for one model of prices. In any other model, the returns over the next period have a distribution that depends on the present state and on the horizon, and the covariance matrix is a function of both. The rest of this \chap{} works with the covariance matrix, as the survey of \citet{abbas2024challenges} and the variational literature do, until Section~\ref{sec:ch13:sde}, where the processes return.}
+\onp{\begin{itemize}\setlength\itemsep{0.25em}
+    \item \citet{Markowitz1952} used one period, the means and the covariance matrix, which was all that could be estimated and computed in 1952.
+    \item The single-index model of \citet{sharpe1963simplified} needs $3N+2$ numbers in place of $N(N+3)/2$.
+    \item The lemma on log-returns and the proposition of Merton justify the covariance matrix for one model of prices; in other models it depends on the present state and on the horizon.
+\end{itemize}}
+\end{frame}
+
+\section{Mean--variance portfolio selection}\label{sec:ch13:mv}
+
+\begin{frame}\ft{The model of Markowitz}
+\onp{\footnotesize}
+\ona{Modern portfolio theory \citep{Markowitz1952} formalises diversification as a trade-off between the mean and the variance of the return over one period. A risk-averse investor in a frictionless market chooses the fractions $x\in\R^N$ of a budget to invest in $N$ assets, with the estimated expected returns $\mu\in\R^N$ and the estimated positive semidefinite covariance $\Sigma\in\R^{N\times N}$. There are three equivalent formulations:}
 \begin{align}
     &\min_{x}\ \tfrac12x^\top\Sigma x \quad \text{s.t.}\ \mu^\top x \ge r_{\min},\ \boldsymbol1^\top x = 1,\ x \in \mathcal S;\\
     &\max_x\ \mu^\top x - \tfrac\lambda2x^\top\Sigma x\quad \text{s.t.}\ \boldsymbol1^\top x = 1,\ x \in \mathcal S,
 \end{align}
-\ona{or maximise return subject to a risk bound $x^\top\Sigma x \le \gamma^2$. With $\mathcal S = \R^N$ or a polyhedron these are convex quadratic programs with closed-form or interior-point solutions in milliseconds for thousands of assets. Realism enters through $\mathcal S$: no short selling, cardinality limits, position and sector exposure limits, turnover bounds.}
+\ona{and the maximisation of the return subject to a bound on the variance $x^\top\Sigma x$. With $\mathcal S = \R^N$ or a polyhedron, these are convex quadratic programs, solved in closed form or by interior-point methods in milliseconds for thousands of assets. Realism enters through $\mathcal S$: no short sales, limits on the number of assets held, on positions and on the exposure to sectors, and bounds on turnover.}
 \begin{itemize}\setlength\itemsep{0.2em}
-    \item \textbf{Cardinality and lot sizes make it combinatorial:} choosing $B$ of $N$ assets, or integer numbers of lots, gives a mixed-integer quadratic program, $\mathbf{NP}$-hard in general, and the entry point for QUBO formulations.
-    \item Level 1 is an excellent benchmark, and of limited practical value: it ignores estimation error.
+    \item Limits on the number of assets and lot sizes make the problem combinatorial: choosing $B$ of $N$ assets, or integer numbers of lots, gives a mixed-integer quadratic program, $\mathbf{NP}$-hard in general, and the entry point for QUBO formulations.
+    \item The survey of \citet{abbas2024challenges} calls this Level~1. It is an excellent benchmark, and of limited practical value, since it ignores the error in the estimates.
 \end{itemize}
 \end{frame}
 
@@ -50,7 +113,7 @@
   \node[note,anchor=west] (f5) at (axis cs:0.35,-0.5) {the frontier of $P$: the least risk for each\\return (grey), efficient above its least risk,\\$0.076$ (black)};
   \draw[notearrow] (f5.west) to[bend left=10] (axis cs:0.078,-0.03);}
 \end{axis}}}
-\begin{frame}\ft{The frontier, pictured}
+\begin{frame}\ft{Risk and return of the worked portfolio}
 \ona{We return to the worked portfolio of \Chap~\chref{C.WSContinuous}: $n = 6$ assets, of which $B = 3$ are chosen with equal weights, with the risk aversion $q = 2$. A selection $x\in\{0,1\}^6$ holds one unit of each chosen asset; its risk is $\sqrt{x^\top\Sigma x}$, its return $\mu^\top x$, and its objective}
 \begin{equation}\label{eq:ch13:g}
     g(x) = q\,x^\top\Sigma x-\mu^\top x.
@@ -70,16 +133,16 @@
 \end{frame}
 
 \begin{frame}\ft{Levels 2 and 3: uncertainty and time}
-\ona{\textbf{Level 2.} Small changes in the estimates $\mu,\Sigma$ produce large changes in the optimal $x$; with $N$ assets and $T$ observations the ratio $q = N/T$ is rarely small (e.g., $N = 600$ stocks, $T = 2500$ trading days, $q = 0.24$), so sample covariances have spurious small eigenvalues and returns are badly estimated. Remedies: Black--Litterman blending of market and expert views for $\mu$; robust optimization over an ellipsoidal uncertainty set $\mathcal U_\mu$; random-matrix cleaning and factor models for $\Sigma$; $L_1/L_2$ regularisation; transaction costs $\mathcal C(x\mid x_0)$, often $\beta\|x - x_0\|_1$, which penalise turnover; bootstrap resampling and clustering of correlated assets.}
+\ona{At Level~2, the estimates of $\mu$ and $\Sigma$ are uncertain, and small changes in them produce large changes in the optimal $x$. With $N$ assets and $T$ observations, the ratio $q = N/T$ is rarely small, for instance $q = 0.24$ for $N = 600$ stocks and $T = 2500$ trading days, so that sample covariances have spurious small eigenvalues, and the means are estimated badly. The remedies include the blending of market and expert views on $\mu$ of Black and Litterman, robust optimization over an ellipsoidal set $\mathcal U_\mu$ of means, the cleaning of $\Sigma$ by random matrices and by factor models such as \eqref{eq:ch13:sharpe}, $L_1$ and $L_2$ regularisation, costs of transactions $\mathcal C(x\mid x_0)$, often $\beta\|x - x_0\|_1$, which penalise turnover, and bootstrap resampling and the clustering of correlated assets. A typical formulation is}
 \begin{equation}
     \max_x\ \tilde\mu^\top x - \mathcal C(x\mid x_0) - \tfrac\lambda2x^\top\tilde\Sigma x\quad\text{s.t.}\quad \boldsymbol1^\top x + \mathcal C(x\mid x_0) = 1,\ x \in \mathcal S.
 \end{equation}
-\ona{\textbf{Level 3.} Markets are dynamic: correlations fluctuate and flip sign; multi-period optimization over $h$ periods with a coupling term $b_\tau(x_{\tau-1},x_\tau)$ for transaction costs and time-varying constraints is where classical solver suites struggle, and an interesting domain for new methods.}
-\onp{Level 2: estimation error dominates ($q = N/T$ not small); robustify $\mu$, clean $\Sigma$, penalise turnover. Level 3: multi-period, time-varying correlations; classically hard, practically needed.}
-\ona{Most quantum work to date is at Level 1 with fewer than 50 variables; the survey's recommendation is to move to Levels 2 and 3, where marginal improvements have real value. We return to Level 2 at the end of the \chap.}
+\ona{At Level~3, the market is dynamic. The processes of Section~\ref{sec:ch13:construction} have correlations that fluctuate, and that may change sign with the state of the market, as in Section~\ref{sec:ch13:sde}. Optimization over $h$ periods, with a term $b_\tau(x_{\tau-1},x_\tau)$ that couples consecutive periods through the costs of transactions, and with constraints that vary in time, is where classical solvers struggle, and an interesting domain for new methods.}
+\onp{At Level~2, the error of the estimates dominates, since $q = N/T$ is not small; the remedies make $\mu$ robust, clean $\Sigma$ and penalise turnover. At Level~3, there are several periods, and the correlations change with the state; it is hard classically, and needed in practice.}
+\ona{Most quantum work to date is at Level~1, with fewer than $50$ variables; the survey recommends moving to Levels~2 and~3, where marginal improvements have real value. We return to Level~2 in Section~\ref{sec:ch13:worth}, and to the processes behind Level~3 in Section~\ref{sec:ch13:sde}.}
 \end{frame}
 
-\section{Encoding for variational solvers}
+\section{Encoding for variational solvers}\label{sec:ch13:encoding}
 
 \begin{frame}\ft{From Markowitz to QUBO}
 \onp{\footnotesize}
@@ -137,7 +200,7 @@ Moreover $\lambda^*\le\Delta = \max_{x,i}|g(x\oplus e_i)-g(x)|$, the largest cha
   \node[font=\tiny,anchor=north west] at (rel axis cs:0.02,0.98) {$\boldsymbol1^\top x = 3$};
 \end{axis}
 \draw[blue!70!black,densely dotted] (pzl) -- (peninset.south west); \draw[blue!70!black,densely dotted] (pzr) -- (peninset.south east);}}
-\begin{frame}\ft{The penalty, pictured}
+\begin{frame}\ft{The penalised objective on all strings}
 \ona{Figure~\ref{fig:ch13:penalty} shows $f_\lambda-F^*$ with $\lambda = 3$ for all $64$ strings of the worked portfolio, against their number of ones. The $20$ portfolios that meet the budget lie within $0.807$ of $F^*$, a sliver at the bottom of a spectrum of width $27.66$; every other string pays $3$, $12$ or $27$, give or take its $g$, and lies at least $2.963$ above $F^*$. The penalty does its job, but the phase separator $e^{-i\gamma H_C}$ must distinguish the best two portfolios, $0.0073$ apart, while the penalty dominates its phases.}
 \ona{\gdef\pnW{0.42\linewidth}\gdef\pnH{0.34\linewidth}\gdef\pniW{0.15\linewidth}\gdef\pniH{0.115\linewidth}}\onp{\gdef\pnW{4.8cm}\gdef\pnH{4.2cm}\gdef\pniW{1.75cm}\gdef\pniH{1.45cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\penfig{}\end{tikzpicture}
@@ -174,7 +237,7 @@ Moreover $\lambda^*\le\Delta = \max_{x,i}|g(x\oplus e_i)-g(x)|$, the largest cha
   \draw[notearrow] (t3.west) to[bend left=10] (axis cs:0.065,-0.03);
   \node[note,anchor=west] (t4) at (axis cs:0.088,-0.07) {the bound $\Delta = 0.573$, and the $\lambda = 3$ of the\\worked portfolio, lie far to the right:\\$16$ and $82$ times $\lambda^*$};}
 \end{axis}}}
-\begin{frame}\ft{The threshold, pictured}
+\begin{frame}\ft{The least penalty that keeps the budget}
 \ona{Figure~\ref{fig:ch13:threshold} pictures \eqref{eq:ch13:lstar} on the worked portfolio. For each number $k$ of ones, the least value of $f_\lambda$ on the strings with $k$ ones is $m_k+\lambda(k-3)^2$, a line in $\lambda$ with the slope $(k-3)^2$; the line of the budget is flat at $F^*$. Below $\lambda^* = 0.0367$, the line of $k = 2$ lies below it, and the minimiser of $f_\lambda$ is the best pair of assets; above it, every minimiser meets the budget. The bound $\Delta = 0.573$ of Proposition~\ref{propn:ch13:penalty} is $16$ times $\lambda^*$, and the penalty $\lambda = 3$ is $82$ times $\lambda^*$.}
 \ona{\gdef\thW{0.42\linewidth}\gdef\thH{0.34\linewidth}}\onp{\gdef\thW{4.2cm}\gdef\thH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\thrfig{}\end{tikzpicture}
@@ -223,7 +286,7 @@ Moreover $\lambda^*\le\Delta = \max_{x,i}|g(x\oplus e_i)-g(x)|$, the largest cha
   \draw[notearrow] (j6.east) to[bend left=10] (axis cs:-5.2,7.05);
   \node[note,anchor=east] (j7) at (axis cs:-6.0,2.4) {the Dicke state puts $1/20$\\on every portfolio; the\\Grover mixer joins all\\$190$ pairs};}
 \end{axis}}}
-\begin{frame}\ft{The feasible portfolios, pictured}
+\begin{frame}\ft{The graph of the feasible portfolios}
 \ona{Since $\frac12(X_iX_j+Y_iY_j) = \ket{01}\!\bra{10}+\ket{10}\!\bra{01}$ on the qubits $i$ and $j$, the complete $XY$ mixer, restricted to $\mathcal F$, is the adjacency matrix of the graph whose edges join two portfolios that differ by the exchange of one asset for another: the \emph{Johnson graph} $J(n,B)$ of \Chap~\chref{C.QAOA}. Figure~\ref{fig:ch13:johnson} draws $J(6,3)$ for the worked portfolio, with the optimal portfolio on top and each row one more exchange away from it: $9$ portfolios at one exchange, $9$ at two, and the complement at three. The ring $XY$ mixer keeps only the $36$ edges that exchange assets $i$ and $i+1$ on a ring, and a portfolio has from $2$ to $6$ of them; the Grover mixer joins all $190$ pairs. The second best portfolio, $110010$, is a single exchange away from $d^*$.}
 \ona{\gdef\jnW{0.5\linewidth}\gdef\jnH{0.44\linewidth}\gdef\jncW{0.23\linewidth}}\onp{\gdef\jnW{8.6cm}\gdef\jnH{3.9cm}\gdef\jncW{3.8cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\johnfig{}\end{tikzpicture}
@@ -309,7 +372,7 @@ where the last factor is qubit $m$. Measuring the qubits of $\ket{D^n_B}$ from t
   \draw[notearrow] (k3.west) to[bend left=10] (5.4,1.2);
   \node[note,anchor=west] (k4) at (10.0,0.2) {each of the $20$ paths is one portfolio,\\and each has the probability $1/\binom63$};
   \draw[notearrow] (k4.west) to[bend left=10] (9.4,0.05);}}}
-\begin{frame}\ft{The Dicke state, pictured}
+\begin{frame}\ft{The Dicke state as lattice paths}
 \ona{Figure~\ref{fig:ch13:dicke} pictures Lemma~\ref{lem:ch13:dicke} for the worked portfolio. A node records how many ones $k$ remain for the qubits not yet decided; from left to right, qubits $6$ to $1$ are decided, each moving down with the probability $k/m$ and across with $(m-k)/m$. The $20$ paths from the top left to the bottom right are the $20$ portfolios, and along each the product of the probabilities is $1/20$: for $d^* = 010011$, $\frac36\cdot\frac25\cdot\frac34\cdot\frac23\cdot\frac12\cdot1$. The circuit of \citet{baertschi2019deterministic} follows the same lattice, with the amplitudes $\sqrt{k/m}$ in place of the probabilities.}
 \ona{\gdef\dkS{0.85}}\onp{\gdef\dkS{0.72}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}[scale=\dkS,every node/.style={transform shape=false}]\dickefig\end{tikzpicture}
@@ -374,7 +437,7 @@ Let $\ket F$ be the uniform superposition of a feasible set $F$, $H_C$ diagonal 
   \node[note,anchor=west] (e4) at (axis cs:5.8,0.012) {from depth two the warm start (blue) is\\lowest: $0.0205$, and $0.0033$ at depth five};
   \draw[notearrow] (e4.west) to[bend left=10] (axis cs:5.1,0.0034);}
 \end{axis}}}
-\begin{frame}\ft{Energy, pictured}
+\begin{frame}\ft{The energy of the six solvers}
 \ona{Figure~\ref{fig:ch13:energy} shows $F-F^*$ at the trained angles on the worked portfolio. The mixers that keep the budget start from the Dicke state, $0.405$ above $F^*$, never pay the penalty, and at depth one reach $0.041$ with the complete $XY$ mixer, $0.086$ with the ring and $0.104$ with the Grover mixer. The penalised circuits start far higher, at $4.90$ in $\ket+^{\otimes6}$ and $1.81$ in the warm state, and reach $1.52$ and $0.657$ at depth one; from depth two, the warm start is the lowest of all, $0.0205$, and $0.0033$ at depth five. Standard QAOA ends at $0.167$, and CVaR stays at $3.76$ from depth two, since it ignores all but the lowest tenth of the distribution. At depths four and five the values are the best of $215$ starts, not certified minima: the landscapes have many local minima.}
 \ona{\gdef\enW{0.42\linewidth}\gdef\enH{0.34\linewidth}}\onp{\gdef\enW{4.8cm}\gdef\enH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\enfig{}\end{tikzpicture}
@@ -405,7 +468,7 @@ Let $\ket F$ be the uniform superposition of a feasible set $F$, $H_C$ diagonal 
   \node[note,anchor=west] (q4) at (axis cs:5.8,0.07) {CVaR (grey): $0.106$ from depth two; it stops\\as soon as $d^*$ carries the mass $\alpha = 0.1$};
   \draw[notearrow] (q4.west) to[bend left=10] (axis cs:4.1,0.105);}
 \end{axis}}}
-\begin{frame}\ft{The optimal portfolio, pictured}
+\begin{frame}\ft{The probability of the optimal portfolio}
 \ona{Figure~\ref{fig:ch13:prob} shows the probability of sampling $d^*$ at the same angles. Low energy is not the optimum: at depth one the complete $XY$ mixer is only $0.041$ above $F^*$, yet it samples $d^*$ with the probability $0.079$, since the second best portfolio is $0.0073$ above $F^*$ and the five best lie within $0.029$. The warm start is the most likely to sample $d^*$ at every depth, with $0.378$ at depth one and $0.563$ at depth five; the complete $XY$ mixer reaches $0.420$, the Grover mixer $0.289$, the ring $0.229$, and standard QAOA $0.133$. CVaR stops at $0.106$: once $d^*$ carries the mass $\alpha = 0.1$, its objective is $F^*$, and nothing more is to be gained. Started from its own top eigenvector, as the convergence theorem requires, rather than from the Dicke state, the ring mixer does much better: $0.0043$ above $F^*$ and $0.70$ at depth five. The relaxation is a poor guide on this instance: rounding $c_B$ to its three largest coordinates gives $110010$, the second best.}
 \ona{\gdef\enW{0.42\linewidth}\gdef\enH{0.34\linewidth}}\onp{\gdef\enW{4.8cm}\gdef\enH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\prfig{}\end{tikzpicture}
@@ -439,7 +502,7 @@ Let $\ket F$ be the uniform superposition of a feasible set $F$, $H_C$ diagonal 
   \node[note,anchor=west] (i4) at (axis cs:5.9,0.08) {standard QAOA (black): from $0.037$ to $0.092$};
   \draw[notearrow] (i4.west) to[bend left=10] (axis cs:4.78,0.09);}
 \end{axis}}}
-\begin{frame}\ft{Many instances, pictured}
+\begin{frame}\ft{One hundred random portfolios}
 \ona{Figure~\ref{fig:ch13:inst} repeats the comparison on $100$ random portfolios of the same generator, with $35$ starts at each depth. The warm start finds the optimal portfolio with the median probability $0.989$ at depth one, and $1.000$ from depth two. These instances are easy for the relaxation: the median overlap $d^{*\top}c^\star/B$ is $0.979$, and rounding the relaxation over $P$ to its three largest coordinates, a classical computation of milliseconds, finds $d^*$ on $98$ of them. Among the mixers that keep the budget, the complete $XY$ mixer is the best, with the median rising from $0.358$ at depth one to $0.902$ at depth five, ahead of the ring, from $0.221$ to $0.782$, and the Grover mixer, from $0.158$ to $0.640$. Standard QAOA rises from $0.037$ to $0.092$, and CVaR stays at $0.111$ from depth two.}
 \ona{\gdef\isW{0.42\linewidth}\gdef\isH{0.34\linewidth}}\onp{\gdef\isW{4.8cm}\gdef\isH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\instfig{}\end{tikzpicture}
@@ -454,16 +517,17 @@ Let $\ket F$ be the uniform superposition of a feasible set $F$, $H_C$ diagonal 
 \end{frame}
 
 \begin{frame}\ft{Other variational approaches to portfolios}
+\onp{\small}
 \begin{itemize}\setlength\itemsep{0.25em}
-    \item \textbf{Constrained ansätze:} the quantum alternating operator ansatz with $XY$ mixers preserves the budget exactly and compares favourably with penalty-based QAOA on trading and investment constraints \citep{Hodson2019}; Zeno-dynamics projections onto the feasible subspace \citep{herman23}.
-    \item \textbf{Alternative objectives:} the Conditional Value at Risk aggregates only the best $\alpha$-fraction of samples \citep{Barkoutsos2020}, which is natural for a risk-averse investor and robust to noise.
-    \item \textbf{Annealing and tensor networks:} dynamic portfolio optimization over 8 years of data for 52 assets compared quantum annealing, VQE and a tensor-network optimizer after dimensionality reduction \citep{mugel22}.
-    \item \textbf{Cardinality-constrained QAOA} on hardware \citep{Brandhofer2023}: solution quality as a function of qubit number and depth.
+    \item The quantum alternating operator ansatz with $XY$ mixers preserves the budget exactly, and compares favourably with QAOA with penalties on constraints of trading and investment \citep{Hodson2019}; projections by Zeno dynamics onto the feasible subspace serve the same end \citep{herman23}.
+    \item The conditional value at risk aggregates only the best fraction $\alpha$ of the samples \citep{Barkoutsos2020}, which suits a risk-averse investor and is robust to noise.
+    \item Dynamic portfolio optimization over $8$ years of data for $52$ assets has compared quantum annealing, VQE and a tensor-network optimizer, after a reduction of the dimension \citep{mugel22}.
+    \item QAOA with a constraint on the cardinality has been run on hardware, with the quality of the solutions studied as a function of the number of qubits and of the depth \citep{Brandhofer2023}.
 \end{itemize}
-\ona{All of these operate at Level 1. The main limitation of current approaches is the neglect of uncertainty in the inputs, of time-dependent correlations, and of the instability of the optimization; the QUBO with penalties only approximately encodes the constraints and requires post-processing. Bridging to Levels 2 and 3 is the research direction, and the next section shows why.}
+\ona{All of these operate at Level 1. The main limitation of current approaches is the neglect of uncertainty in the inputs, of time-dependent correlations, and of the instability of the optimization; the QUBO with penalties only approximately encodes the constraints and requires post-processing. The research direction is to reach Levels 2 and 3, and the next section shows why.}
 \end{frame}
 
-\section{What the optimum is worth}
+\section{What the optimum is worth}\label{sec:ch13:worth}
 
 \begin{frame}\ft{Noise in the covariance}
 \onp{\footnotesize}
@@ -497,7 +561,7 @@ Let $R$ be a $T\times N$ matrix of independent entries with mean zero and varian
   \node[note,anchor=west] (m4) at (axis cs:2.85,0.1) {along the eigenvector of the least, the variance\\is underestimated by the factor $3.79$: there a\\minimum-variance portfolio puts its weight};
   \draw[notearrow] (m4.west) to[bend left=15] (axis cs:0.3,0.2);}
 \end{axis}}}
-\begin{frame}\ft{The noise, pictured}
+\begin{frame}\ft{The spectrum of a sample covariance}
 \ona{Figure~\ref{fig:ch13:mp} shows the eigenvalues of the sample covariance of $N = 600$ independent returns with variance one, observed on $T = 2500$ days, the example of \citet{abbas2024challenges}, with $q = 0.24$. In truth all are $1$; the sample spreads them from $0.264$ to $2.198$, close to the edges $0.260$ and $2.220$ of \eqref{eq:ch13:mp}, and its condition number is $8.32$. Along the eigenvector of the least eigenvalue, the sample underestimates the variance by the factor $3.79$, and a minimum-variance portfolio built from the sample puts its weight there.}
 \ona{\gdef\mpW{0.42\linewidth}\gdef\mpH{0.32\linewidth}}\onp{\gdef\mpW{4.1cm}\gdef\mpH{4.0cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\mpfig{}\end{tikzpicture}
@@ -549,7 +613,7 @@ while its true variance $\hat w^\top\Sigma\hat w$ is at least $\sigma^2_{\min}$.
   \node[note,anchor=west] (v4) at (axis cs:1.02,0.25) {in sample (blue): the estimated variance of $\hat w$,\\on the line $(T-N)/(T-1)$ of\\Proposition~\ref{propn:ch13:insample}; means and quartiles of\\$1000$ samples};
   \draw[notearrow] (v4.west) to[bend left=10] (axis cs:0.7,0.32);}
 \end{axis}}}
-\begin{frame}\ft{Optimism, pictured}
+\begin{frame}\ft{The sample minimum-variance portfolio}
 \ona{Figure~\ref{fig:ch13:gmv} tests Proposition~\ref{propn:ch13:insample} with $T = 250$ days of independent returns with variance one and $N$ from $5$ to $225$ assets, $1000$ samples for each $N$. The in-sample variance of $\hat w$ follows \eqref{eq:ch13:insample}: at $N = 100$, $q = 0.4$, its mean is $0.607$ of $\sigma^2_{\min}$, against $0.602$ predicted. Its true variance is close to $1/(1-q)$ times $\sigma^2_{\min}$: $1.666$ at $q = 0.4$, and $10.4$ at $q = 0.9$. On a logarithmic scale the two curves are nearly mirror images about the truth.}
 \ona{\gdef\gmW{0.42\linewidth}\gdef\gmH{0.34\linewidth}}\onp{\gdef\gmW{4.8cm}\gdef\gmH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\gmvfig{}\end{tikzpicture}
@@ -578,7 +642,7 @@ while its true variance $\hat w^\top\Sigma\hat w$ is at least $\sigma^2_{\min}$.
   \node[note,anchor=west] (s4) at (axis cs:0.45,-0.07) {the least risks agree: $0.162$ to $0.171$ in\\sample, $0.167$ to $0.168$ out of sample:\\the covariance is estimated well, the\\means are not};
   \draw[notearrow] (s4.west) to[bend left=10] (axis cs:0.168,0.07);}
 \end{axis}}}
-\begin{frame}\ft{Frontiers in and out of sample, pictured}
+\begin{frame}\ft{Frontiers in and out of sample}
 \ona{Figure~\ref{fig:ch13:frontiers} repeats the experiment of \citet{broadie1993computing} on a market of $N = 10$ assets with one factor: betas uniform in $[0.5,1.5]$, a factor volatility of $16\%$, idiosyncratic volatilities uniform in $[15\%,35\%]$, and mean returns $2\%+6\%$ times the beta, with short sales allowed. Twenty samples of five years of daily returns give twenty estimated frontiers. At the return $0.2$ above their least risk, they promise risks from $0.201$ to $0.298$; the true frontier needs $1.250$, and the estimated portfolios deliver, out of sample, returns of only $0.041$ to $0.089$. Their least risks, by contrast, are nearly right, from $0.162$ to $0.171$ in sample and from $0.167$ to $0.168$ out of sample, against the true $0.167$: with $q = 0.008$ the covariance is estimated well, and the means are not. \citet{michaud1989markowitz} called mean--variance optimisation an ``error maximiser'' for this reason.}
 \ona{\gdef\fsW{0.42\linewidth}\gdef\fsH{0.34\linewidth}}\onp{\gdef\fsW{4.8cm}\gdef\fsH{4.2cm}}
 \ona{\begin{figure}[htb]\centering\begin{tikzpicture}\fsfig{}\end{tikzpicture}
@@ -626,11 +690,148 @@ while its true variance $\hat w^\top\Sigma\hat w$ is at least $\sigma^2_{\min}$.
 \begin{frame}\ft{What the simulations show}
 \onp{\small}
 \begin{itemize}\setlength\itemsep{0.35em}
-    \item \textbf{Penalties:} any $\lambda>\lambda^*$ keeps the budget; on the worked portfolio $\lambda^* = 0.0367$, and the customary $\lambda = 3$ stretches the spectrum of $H_C$ from $0.807$ to $27.66$.
-    \item \textbf{Mixers that keep the budget} reach low energies at depth one, but low energy is not the optimum when portfolios lie $0.0073$ apart. With depth, the complete $XY$ mixer is the best of them; the ring mixer does better from its own top eigenvector than from the Dicke state.
-    \item \textbf{The warm start} finds the optimum most often, and on random instances almost always; but there the relaxation is nearly integral, and rounding it finds the optimum on $98$ of $100$.
-    \item \textbf{CVaR} at the level $\alpha$ stops once the optimum carries the mass $\alpha$.
-    \item \textbf{What the optimum is worth:} the optimum of the estimates is the true optimum in $14.6\%$ of the samples, and ignoring the means does better. Solving Level 1 to optimality is not where the value lies.
+    \item Any penalty $\lambda>\lambda^*$ keeps the budget; on the worked portfolio $\lambda^* = 0.0367$, and the customary $\lambda = 3$ stretches the spectrum of $H_C$ from $0.807$ to $27.66$.
+    \item The mixers that keep the budget reach low energies at depth one, but low energy is not the optimum when portfolios lie $0.0073$ apart. With depth, the complete $XY$ mixer is the best of them; the ring mixer does better from its own top eigenvector than from the Dicke state.
+    \item The warm start finds the optimum most often, and on random instances almost always; but there the relaxation is nearly integral, and rounding it finds the optimum on $98$ of $100$.
+    \item CVaR at the level $\alpha$ stops once the optimum carries the mass $\alpha$.
+    \item The optimum of the estimates is the true optimum in $14.6\%$ of the samples, and ignoring the means does better. Solving Level 1 to optimality is not where the value lies.
+\end{itemize}
+\end{frame}
+
+\section{Stochastic processes on a quantum computer}\label{sec:ch13:sde}
+
+\begin{frame}\ft{Quadratic stochastic differential equations}
+\onp{\footnotesize}
+\ona{We return to the processes of Section~\ref{sec:ch13:construction}. \citet{bravyi2026stochastic} consider the stochastic differential equations}
+\begin{equation}\label{eq:ch13:sde}
+    dX_i(t) = -\delta_iX_i(t)\,dt+f_i(X(t))\,dt+\sqrt\nu\,dW_i(t),\qquad f_i(x) = \sum_{j,k=1}^Nc_{ijk}\,x_jx_k,\qquad i = 1,\dots,N,
+\end{equation}
+\ona{with the dissipation rates $\delta_i>0$, of which $\delta_1$ is the least, the noise rate $\nu>0$, and a quadratic drift $f$ with $c_{ijk} = c_{ikj}$. Without the drift, each coordinate is a process of Ornstein and Uhlenbeck, which reverts to $0$ at the rate $\delta_i$, and whose stationary distribution is Gaussian, with the variance $\varsigma_i^2 = \nu/(2\delta_i)$. The drift couples the coordinates. Its \emph{strength} $J$ bounds the norms of the slices $(c_{ijk})_{j,k}$ and $(c_{jik})_{j,k}$ of the tensor of coefficients, and it has $s$ \emph{channels} if, for every pair $(j,k)$, at most $s$ of the coefficients $c_{ijk}$ are nonzero. The initial point is $X(0) = x+z$, with a sparse $x$ and independent $z_i\sim\mathcal N(0,\varsigma_i^2)$, and the task is to estimate an expectation $\mathbb E\,u_0(X(t))$, such as a first moment $\mathbb E\,X_i(t)$ or a second moment $\mathbb E\,X_i(t)X_j(t)$, to an additive error $\epsilon$. The drift must leave unchanged the Gaussian density $\mu(x)\propto\exp(-\sum_ix_i^2/(2\varsigma_i^2))$ of the dissipation and the noise.}
+\begin{propn}\label{propn:ch13:stationary}
+If $\mathrm{div}(\mu f) = 0$, then $\mu$ is a stationary density of \eqref{eq:ch13:sde}. If all $\delta_i$ are equal, $\mathrm{div}(\mu f) = 0$ holds whenever the drift preserves the norm, $\sum_ix_if_i(x) = 0$ for all $x$, and the volume, $\sum_i\partial_if_i(x) = 0$ for all $x$.
+\end{propn}
+\ona{\emph{Proof.} The density $\rho$ of $X(t)$ satisfies the equation of Fokker and Planck, $\partial_t\rho = \sum_i\partial_i(\delta_ix_i\rho)-\mathrm{div}(f\rho)+\frac\nu2\sum_i\partial_i^2\rho$. For $\rho = \mu$, $\partial_i\mu = -(2\delta_i/\nu)\,x_i\mu$, so that $\delta_ix_i\mu+\frac\nu2\partial_i\mu = 0$ for every $i$, and the first and the last terms cancel; the middle term vanishes by assumption. If $\varsigma_i^2 = \varsigma^2$ for all $i$, then $\mathrm{div}(\mu f) = \mu\big(\sum_i\partial_if_i-\sum_ix_if_i/\varsigma^2\big) = 0$. \qed}
+
+\ona{\citet{bravyi2026stochastic} call such drifts \emph{divergence-free}. The Galerkin truncations of the equations of Euler and of Navier and Stokes for fluids are divergence-free, with at most $4$ channels, and so are models of nonlinear waves, in which the waves $j$ and $k$ feed the wave $i$ through the coefficient $c_{ijk}$.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item Without the drift, the coordinates are processes of Ornstein and Uhlenbeck, with the stationary variances $\varsigma_i^2 = \nu/(2\delta_i)$.
+    \item The quadratic drift has the strength $J$ and $s$ channels; the initial point is $x+z$, with $z_i\sim\mathcal N(0,\varsigma_i^2)$.
+    \item In the equation of Fokker and Planck, the dissipation and the noise cancel on $\mu$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{A quantum algorithm for quadratic drifts}
+\onp{\footnotesize}
+\begin{thm}[\citet{bravyi2026stochastic}]\label{thm:ch13:sde}
+For a divergence-free drift with a constant number of channels, a sparse $x$, and observables such as the first and the second moments, there is a quantum algorithm that estimates $\mathbb E\,u_0(X(t))$ to the additive error $\epsilon$ in a time linear in $t$, polynomial in $\log N$, $J$, $1/\delta_1$ and $1/\epsilon$, and exponential in $\sum_ix_i^2/\varsigma_i^2$.
+\end{thm}
+\ona{The algorithm does not follow $X(t)$. The expectation $u(t,x) = \mathbb E[u_0(X(t))\mid X(0) = x]$ satisfies the backward equation of Kolmogorov, $\partial_tu = \sum_i(f_i(x)-\delta_ix_i)\,\partial_iu+\frac\nu2\sum_i\partial_i^2u$, which is linear in $u$, a function of $N$ variables. In the basis of products of Hermite polynomials, which are the states of $N$ quantum harmonic oscillators, the equation becomes $\frac d{dt}\ket{\psi(t)} = (-A+C)\ket{\psi(t)}$. Here $A = \sum_i\delta_ia_i^\dagger a_i$ is the dissipation, Hermitian and positive semidefinite, and the drift $C$ is cubic in the creation and annihilation operators $a_i^\dagger$ and $a_i$, and anti-Hermitian. The dissipation damps what the drift creates: $|\braket{\phi|C|\psi}|\le\gamma\sqrt{\braket{\phi|A^2|\phi}\braket{\psi|A|\psi}}$ for all states, with $\gamma = 3J\delta_1^{-2}\sqrt{\nu s}$, independent of $N$. The evolution can therefore be restricted, with a controlled error, to the states with $\braket{A}\le k$, which $\mathcal O(k\delta_1^{-1}\log N)$ qubits encode. Since $-A+C$ is not anti-Hermitian, the evolution is simulated by a linear combination of Hamiltonian simulations \citep{an2023linear}, and the expectation is read out by a Hadamard test against a product of coherent states that encodes $x$. That state has the norm $\exp(\sum_ix_i^2/(2\varsigma_i^2))$, which multiplies the error of the test, and the number of repetitions grows as its square: this is the exponential factor of the theorem.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item The backward equation of Kolmogorov, written for $N$ oscillators, reads $\frac d{dt}\ket\psi = (-A+C)\ket\psi$.
+    \item The dissipation $A$ damps the cubic drift $C$, with a constant $\gamma$ independent of $N$, so that the states with $\braket{A}\le k$ suffice.
+    \item The expectation is read out by a Hadamard test against a state of the norm $\exp(\sum_ix_i^2/(2\varsigma_i^2))$.
+\end{itemize}}
+\end{frame}
+
+\begin{frame}\ft{Noise-induced quantum advantage}
+\onp{\footnotesize}
+\ona{\citet{bravyi2026noise} compare the problem with and without noise, for drifts without dissipation. Let $f$ be a homogeneous quadratic map that preserves the norm and the volume, given by classical circuits of size $\mathrm{poly}(\log N)$ that list the nonzero coefficients, with $s,J\le\mathrm{poly}(\log N)$, and let the observables be $x_i$ and $x_ix_j$. The noise-free problem asks for $u_0(X(T))$, where $dX/dt = f(X)$ and $X(0) = Y$, to the additive error $\epsilon$. The noisy problem asks for $\mathbb E\,u_0(X(T))$, where $dX = f(X)\,dt+\sqrt\nu\,dW$ and $X(0) = Y+\varsigma Z$, with a standard Gaussian $Z$, so that $\varsigma^2$ is again the variance of the initial noise.}
+\begin{thm}[\citet{bravyi2026noise}]\label{thm:ch13:noise}
+(i) The noisy problem has a quantum algorithm with the runtime $\mathrm{poly}(T,\log N,1/\epsilon,1/\varsigma^2,1/\nu)\,\exp(2\|Y\|^2/\varsigma^2)$. (ii) The noisy problem is $\mathbf{BQP}$-hard. (iii) The noise-free problem is $\mathbf{PP}$-hard. Both hardness results hold already for $\|Y\| = \mathcal O(1)$, $\varsigma^2,\nu\ge\Omega(1/\log\log N)$, $T\le\mathrm{poly}(\log N)$ and $\epsilon\ge1/\mathrm{poly}(\log N)$, where the algorithm of (i) runs in the time $\mathrm{poly}(\log N)$.
+\end{thm}
+\ona{Unless $\mathbf{BPP} = \mathbf{BQP}$ or $\mathbf{BQP} = \mathbf{PP}$, the noisy problem can be solved efficiently on a quantum computer and not on a classical one, and the noise-free problem on neither. The noise in the equation, not in the hardware, which is assumed to be fault-tolerant, creates the advantage; \citet{bravyi2026noise} call it a \emph{noise-induced quantum advantage}, and show that one family of instances can be $\mathbf{PP}$-hard without the noise and $\mathbf{BQP}$-complete with it. The nonlinearity is essential: for linear drifts, the noise-free values can be recovered from noisy ones by polynomial interpolation in the noise rates, so that noise does not make a hard linear problem easy. A nonlinear flow can separate nearby initial points exponentially fast, and the noise averages over them \citep{bravyi2026stochastic}. On the classical side, the noise-free problem with a norm-preserving drift can be solved in time polynomial in $t$, $\log N$ and the $1$-norm $J_1 = \sum_{ijk}|c_{ijk}|$ of the coefficients, by a classical version of a randomised product formula, given a way to sample the coefficients; this does not extend to the noisy problem, whose noise makes sparse vectors dense. \citet{bravyi2026stochastic} also conjecture that, when the dissipation rates grow as a power of $i$, few coordinates matter, and Monte Carlo on them suffices.}
+\onp{\begin{itemize}\setlength\itemsep{0.2em}
+    \item The noise is in the equation, not in the hardware; without it the problem is $\mathbf{PP}$-hard, with it $\mathbf{BQP}$-complete.
+    \item The nonlinearity is essential, since for linear drifts the noise-free values follow from noisy ones by interpolation.
+\end{itemize}}
+\end{frame}
+
+% the stochastic Euler top: (X2(T), X3(T)) at T = 0.4 from x = (2,0,0) (blue) and x = (-2,0,0) (red), 1500 of 200000 paths
+% each, with the ellipses of two standard deviations, and the circle of two standard deviations of the stationary N(0, I)
+\mode<all>{\gdef\sdefig#1{\begin{axis}[#1,width=\sdW,height=\sdW,scale only axis,clip mode=individual,xmin=-4.6,xmax=4.6,ymin=-4.6,ymax=4.6,xtick={-4,-2,0,2,4},ytick={-4,-2,0,2,4},xlabel={$X_2(T)$},ylabel={$X_3(T)$}]
+  \addplot[only marks,mark=*,mark size=0.35pt,blue!70!black,mark options={draw opacity=0,fill opacity=0.35}] table[x=x2,y=x3] {figures/ch13/sde_cloud_pos.dat};
+  \addplot[only marks,mark=*,mark size=0.35pt,red!75!black,mark options={draw opacity=0,fill opacity=0.35}] table[x=x2,y=x3] {figures/ch13/sde_cloud_neg.dat};
+  \addplot[black!70,densely dashed,thick,domain=0:360,samples=91] ({2*cos(x)},{2*sin(x)});
+  \addplot[blue!55!black,very thick] table[x=x2,y=x3] {figures/ch13/sde_ell_pos.dat};
+  \addplot[red!60!black,very thick] table[x=x2,y=x3] {figures/ch13/sde_ell_neg.dat};
+  \fill[black] (axis cs:0,0) circle (1.3pt);
+  \ona{\node[note,anchor=west] (e1) at (axis cs:5.4,4.3) {$x_1 = 2$ (blue): $X_1$ couples $X_2$ and\\$X_3$ with a positive sign, and stretches\\the pair along the diagonal; the\\correlation is $0.614$};
+  \draw[notearrow] (e1.west) to[bend right=10] (axis cs:2.15,2.1);
+  \node[note,anchor=west] (e2) at (axis cs:5.4,-4.0) {$x_1 = -2$ (red): the sign of the\\coupling is reversed, and so is the\\correlation, $-0.614$};
+  \draw[notearrow] (e2.west) to[bend left=10] (axis cs:2.15,-2.1);
+  \node[note,anchor=west] (e3) at (axis cs:5.4,1.5) {two standard deviations of each\\cloud: the variance $2.19$ along one\\diagonal and $0.525$ along the other,\\against $1$ at equilibrium};
+  \draw[notearrow] (e3.west) to[bend right=15] (axis cs:1.03,-1.03);
+  \node[note,anchor=west] (e4) at (axis cs:5.4,-1.2) {the stationary $\mathcal N(0,\one)$: its circle\\of two standard deviations (dashed),\\with the correlation $0$ in the long run};
+  \draw[notearrow] (e4.west) to[bend left=10] (axis cs:1.88,-0.68);
+  \node[note,anchor=east] (e5) at (axis cs:-7.5,3.6) {both clouds are centred at $0$\\(dot): the means of $X_2$ and $X_3$\\do not tell the states apart, only\\the covariance does};
+  \draw[notearrow] (e5.east) to[bend left=15] (axis cs:-0.1,0.1);
+  \node[note,anchor=east] (e6) at (axis cs:-7.5,-1.9) {a covariance estimated from a\\history that visits both states\\equally often sees the correlation\\$0.00$; its minimum-variance\\portfolio $(0.246,0.377,0.377)$ has\\the variance $0.691$ when $x_1 = 2$,\\against $0.560$ for the portfolio\\$(0.488,0.257,0.254)$ of that state};
+  \draw[notearrow] (e6.east) to[bend right=10] (axis cs:-2.2,-2.15);}
+\end{axis}}}
+\begin{frame}\ft{Correlations that depend on the state}
+\ona{To see what such a process offers a portfolio, take $N = 3$, $\delta_i = 1$ and $\nu = 2$, so that $\varsigma_i^2 = 1$, and the drift of the Euler top, $f(x) = \omega(a_1x_2x_3,a_2x_3x_1,a_3x_1x_2)$, with $a = (-2,1,1)$ and $\omega = 1$. Since $a_1+a_2+a_3 = 0$, the drift preserves the norm, and since $f_i$ does not depend on $x_i$, it preserves the volume; by Proposition~\ref{propn:ch13:stationary}, the standard Gaussian is stationary, and in the long run the three coordinates are independent, with the variance $1$. We read $X$ as the log-prices of three assets relative to their trends. Figure~\ref{fig:ch13:sde} starts from $x = (\pm2,0,0)$, with $z\sim\mathcal N(0,\one)$, and shows $(X_2,X_3)$ at the horizon $T = 0.4$, from $200\,000$ paths of the Euler--Maruyama scheme with the step $10^{-3}$. While $X_1$ is positive, the drift moves the pair by $\omega X_1(X_3,X_2)$, which stretches it along the diagonal and compresses it along the antidiagonal; while $X_1$ is negative, the diagonals exchange their roles. At $T$, the correlation of $X_2$ and $X_3$ is $0.614$ for $x_1 = 2$ and $-0.614$ for $x_1 = -2$, and the mean of $X_1$ has fallen to $\pm0.96$, against $\pm2e^{-0.4} = \pm1.34$ under the dissipation alone, as the drift moves energy from $X_1$ to the pair. The minimum-variance portfolios of the two states are $(0.488,0.257,0.254)$, with the variance $0.560$, and $(0.186,0.406,0.407)$, with $0.214$; a covariance estimated from a history that visits both states equally often has the correlation $0.00$, and its portfolio has a variance $23\%$ larger in the first state. The squared norm of the readout state of Theorem~\ref{thm:ch13:sde} is $\exp(\sum_ix_i^2/\varsigma_i^2) = e^4 = 54.6$.}
+\ona{\gdef\sdW{0.27\linewidth}}\onp{\gdef\sdW{4.3cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\sdefig{}\end{tikzpicture}
+\caption{The stochastic Euler top with $\delta_i = 1$, $\nu = 2$ and $\omega = 1$: the pair $(X_2(T),X_3(T))$ at $T = 0.4$ from $x = (2,0,0)$ (blue) and from $x = (-2,0,0)$ (red), $1500$ of $200\,000$ paths each, with the ellipses of two standard deviations, and the circle of two standard deviations of the stationary distribution (dashed).}\label{fig:ch13:sde}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\sdefig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item The Euler top with $a = (-2,1,1)$ has the stationary distribution $\mathcal N(0,\one)$ (dashed circle).
+    \item From $x_1 = 2$ (blue), the correlation of $X_2$, $X_3$ at $T = 0.4$ is $0.614$; from $x_1 = -2$ (red), $-0.614$.
+    \item The means of $X_2$ and $X_3$ are $0$ in both states, and only the covariance differs.
+    \item A covariance pooled over both states has the correlation $0.00$, and its portfolio has $23\%$ more variance.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+% the correlation of X2(t) and X3(t) against the horizon t, from x = (2,0,0) (blue), (-2,0,0) (red) and 0 (grey)
+\mode<all>{\gdef\corrfig#1{\begin{axis}[#1,width=\cfW,height=\cfH,scale only axis,clip mode=individual,xmin=0,xmax=0.42,ymin=-0.75,ymax=0.75,xtick={0,0.1,0.2,0.3,0.4},ytick={-0.6,-0.3,0,0.3,0.6},xticklabel style={/pgf/number format/fixed},yticklabel style={/pgf/number format/fixed},xlabel={horizon $t$},ylabel={correlation of $X_2(t)$ and $X_3(t)$}]
+  \addplot[gray,thick,mark=*,mark size=1pt] table[x=t,y=zero] {figures/ch13/sde_corr.dat};
+  \addplot[blue!70!black,thick,mark=*,mark size=1.3pt] table[x=t,y=pos] {figures/ch13/sde_corr.dat};
+  \addplot[red!75!black,thick,mark=square*,mark size=1.2pt] table[x=t,y=neg] {figures/ch13/sde_corr.dat};
+  \ona{\node[note,anchor=west] (c1) at (axis cs:0.47,0.68) {$x_1 = 2$ (blue): $0.18$ at $t = 0.05$, $0.33$ at $0.1$,\\$0.51$ at $0.2$, and $0.614$ at $T = 0.4$};
+  \draw[notearrow] (c1.west) to[bend right=10] (axis cs:0.4,0.625);
+  \node[note,anchor=west] (c2) at (axis cs:0.47,0.33) {at first the covariance grows at the rate\\$\omega x_1(a_2+a_3)\varsigma^2 = 4$ (Exercise~\ref{exe:ch13:euler});\\the dissipation and the decay of $X_1$ slow it};
+  \draw[notearrow] (c2.west) to[bend right=15] (axis cs:0.05,0.19);
+  \node[note,anchor=west] (c3) at (axis cs:0.47,0.0) {from the stationary state, $x = 0$ (grey): $0.00$\\at every $t$, as for independent geometric\\Brownian motions (Lemma~\ref{lem:ch13:gbm})};
+  \draw[notearrow] (c3.west) to[bend left=10] (axis cs:0.3,0.0);
+  \node[note,anchor=west] (c4) at (axis cs:0.47,-0.35) {$x_1 = -2$ (red): the mirror image, $-0.614$ at $T$};
+  \draw[notearrow] (c4.west) to[bend left=10] (axis cs:0.4,-0.625);
+  \node[note,anchor=west] (c5) at (axis cs:0.47,-0.68) {a portfolio for the horizon $T$ needs the value at $T$,\\given the present state: a second moment\\$\mathbb E\,X_2(T)X_3(T)$, which the algorithms estimate};
+  \draw[notearrow] (c5.west) to[bend left=10] (axis cs:0.35,-0.6);}
+\end{axis}}}
+\begin{frame}\ft{The correlation along the horizon}
+\ona{Figure~\ref{fig:ch13:corr} follows the correlation of $X_2$ and $X_3$ along the horizon. From $x_1 = \pm2$ it grows in absolute value from $0$ to $0.614$ at $T = 0.4$; from the stationary state it stays at $0.00$. Under the geometric Brownian motion of Lemma~\ref{lem:ch13:gbm}, the correlation of the log-returns over $[0,t]$ does not depend on $t$ or on the state, and one covariance matrix serves every horizon; here the covariance is a function of both, and a portfolio for the horizon $T$ needs it at $T$, given the present state.}
+\ona{\gdef\cfW{0.4\linewidth}\gdef\cfH{0.32\linewidth}}\onp{\gdef\cfW{4.6cm}\gdef\cfH{4.0cm}}
+\ona{\begin{figure}[htb]\centering\begin{tikzpicture}\corrfig{}\end{tikzpicture}
+\caption{The correlation of $X_2(t)$ and $X_3(t)$ for the stochastic Euler top, against the horizon $t$, from $x = (2,0,0)$ (blue), from $x = (-2,0,0)$ (red) and from $x = 0$ (grey), each from $200\,000$ paths.}\label{fig:ch13:corr}\end{figure}}
+\onp{\begin{columns}[c]\begin{column}{0.5\textwidth}\centering\begin{tikzpicture}\corrfig{}\end{tikzpicture}\end{column}
+\begin{column}{0.48\textwidth}\footnotesize\begin{itemize}\setlength\itemsep{0.3em}
+    \item From $x_1 = 2$ (blue), the correlation is $0.18$, $0.33$, $0.51$ and $0.614$ at $t = 0.05$, $0.1$, $0.2$ and $0.4$.
+    \item From $x_1 = -2$ (red), it is the mirror image.
+    \item From the stationary state (grey), it is $0.00$ throughout.
+    \item The covariance depends on the state and on the horizon.
+\end{itemize}\end{column}\end{columns}}
+\end{frame}
+
+\begin{frame}\ft{An application to portfolio construction}
+\onp{\footnotesize}
+\ona{The results of this section suggest a pipeline for the construction of portfolios with stochastic processes proper, in which the processes are not reduced to a covariance matrix in advance.}
+\begin{enumerate}\setlength\itemsep{0.25em}
+    \item Model the state of the market, such as the log-prices of $N$ assets relative to their trends, or the factors and the spreads that drive them, by \eqref{eq:ch13:sde}, with the coefficients estimated from data, and the present state $x$ estimated with the uncertainty $z$.
+    \item Estimate, given $x$, the means $\mathbb E\,X_i(T)$ and the second moments $\mathbb E\,X_i(T)X_j(T)$ at the horizon $T$, by the algorithm of \ona{Theorem~\ref{thm:ch13:sde}}\onp{the theorem above}.
+    \item Solve the problem of Markowitz with these means and the covariance that they determine, classically, or by the QUBO \eqref{eq:ch13:qubo} and the variational solvers of this \chap.
+\end{enumerate}
+\ona{The pipeline replaces the covariance of Section~\ref{sec:ch13:mv}, estimated from a history, by the covariance at the horizon given the present state, in the spirit of the hedging demands of \citet{merton1973intertemporal}; it still solves a problem for one period, and not the problem of Merton. In the example of Figure~\ref{fig:ch13:sde}, the portfolio built from the covariance given the state has the variance $0.560$ in the first state, against $0.691$ for the portfolio built from the pooled covariance. The next frame lists what the pipeline costs.}
+\onp{The covariance at the horizon given the present state replaces the covariance of a history; the problem is still one of a single period.}
+\end{frame}
+
+\begin{frame}\ft{What the pipeline costs}
+\onp{\footnotesize}
+\begin{itemize}\setlength\itemsep{0.25em}
+    \item Each entry of the covariance is a separate run, to the additive error $\epsilon$: $N(N+1)/2$ runs for the matrix, whereas Monte Carlo obtains every entry from the same paths. An advantage in $N$ needs a few numbers from a very large state, such as the variance of a portfolio of a few instruments written on a forward curve or a volatility surface discretised at $N$ points.
+    \item The factor $\exp(\sum_ix_i^2/\varsigma_i^2)$ requires the present state to lie within a few stationary standard deviations of the equilibrium; it is $54.6$ in the example. A market far from its equilibrium, where the covariance given the state matters most, is expensive.
+    \item The noise is additive. The geometric Brownian motion has multiplicative noise; in log-prices, by \ona{Lemma~\ref{lem:ch13:gbm}}\onp{the lemma on log-returns}, the noise is additive and the drift constant, and the moments are known in closed form.
+    \item The drift must preserve the norm and the volume, as in fluids. A model of a market must be built with this structure, as the Euler top is, and its coefficients calibrated: the estimation error of Level~2 moves from $\Sigma$ to the process, with up to $sN^2$ coefficients.
+    \item The algorithm is not variational, and it needs a fault-tolerant computer; the variational solvers of this \chap{} enter only in the last step.
 \end{itemize}
 \end{frame}
 
@@ -659,23 +860,35 @@ Using the code of \Chap~\chref{C.Motivation} as a template: (i) simulate 250 day
 \end{exe}
 \end{frame}
 
+\begin{frame}\ft{Exercises, continued}
+\onp{\footnotesize}
+\begin{exe}[The Euler top]\label{exe:ch13:euler}
+Let $f(x) = \omega(a_1x_2x_3,a_2x_3x_1,a_3x_1x_2)$. Show that $f$ preserves the volume for all $a$, and the norm if and only if $a_1+a_2+a_3 = 0$. With $\delta_i = \delta$ in \eqref{eq:ch13:sde}, and $X(0) = (x_1,0,0)+z$ with $z\sim\mathcal N(0,\varsigma^2\one)$, use the formula of It\^o for $d(X_2X_3)$ to show that $\frac d{dt}\mathbb E\,X_2(t)X_3(t) = \omega x_1(a_2+a_3)\varsigma^2$ at $t = 0$. Explain the signs of the correlations in \ona{Figure~\ref{fig:ch13:sde}}\onp{the figure of the clouds}.
+\end{exe}
+\begin{exe}[Merton and Markowitz]\label{exe:ch13:merton}
+Show that \eqref{eq:ch13:merton} maximises $w^\top(\mu-r\boldsymbol1)-\frac\eta2w^\top\Sigma w$ over $w\in\R^N$, and find the risk aversion $\eta$ for which the portfolio of Merton invests the whole wealth in the risky assets, $\boldsymbol1^\top w^* = 1$.
+\end{exe}
+\end{frame}
+
 \section{Closing the course}
 
 \begin{frame}\ft{The course in one picture}
 \onp{\footnotesize}
-\begin{itemize}\setlength\itemsep{0.4em}
-    \item \textbf{Variational methods} minimise an upper bound $\braket{\psi(\boldsymbol\theta)|H|\psi(\boldsymbol\theta)}$ over a circuit family (\Chaps~\chref{C.VQE}--\chref{C.QAOA}); they are heuristics whose training is \textbf{NP}-hard (\Chap~\chref{C.Inapprox}).
-    \item \textbf{They converge} as the depth grows, by discretising an adiabatic path whose mixer is irreducible and non-negative (\Chaps~\chref{C.Annealing} and~\chref{C.QAOA}), with no rate.
-    \item \textbf{Their optimizer converges} at the usual stochastic rate despite biased evaluations, up to a bias floor (\Chap~\chref{C.IterationComplexity}).
-    \item \textbf{At utility scale} the angles must be set offline, transferred angles are cheap and good, and everything must be validated on hardware (\Chap~\chref{C.PerIteration}).
-    \item \textbf{Warm starts} give the quantum algorithm the best classical solution for free and, with it, the classical guarantee; empirically, they turn a heuristic that loses to Goemans--Williamson into one that matches or beats it (\Chaps~\chref{C.Motivation}, \chref{C.WSRounded}).
+\begin{itemize}\setlength\itemsep{0.2em}
+    \item Variational methods minimise an upper bound $\braket{\psi(\boldsymbol\theta)|H|\psi(\boldsymbol\theta)}$ over a family of circuits (\Chaps~\chref{C.VQE}--\chref{C.QAOA}); they are heuristics, and their training is $\mathbf{NP}$-hard (\Chap~\chref{C.Inapprox}).
+    \item They converge as the depth grows, by discretising an adiabatic path whose mixer is irreducible and non-negative (\Chaps~\chref{C.Annealing} and~\chref{C.QAOA}), with no rate.
+    \item Their optimizer converges at the usual stochastic rate despite biased evaluations, up to a bias floor (\Chap~\chref{C.IterationComplexity}).
+    \item At utility scale, the angles must be set offline; transferred angles are cheap and good, and everything must be validated on hardware (\Chap~\chref{C.PerIteration}).
+    \item Warm starts give the quantum algorithm the best classical solution for free and, with it, the classical guarantee; empirically, they turn a heuristic that loses to Goemans--Williamson into one that matches or beats it (\Chaps~\chref{C.Motivation}, \chref{C.WSRounded} and~\chref{C.WSContinuous}).
+    \item On linear systems, the loading of the data, the readout of the solution and the conditioning bound what any quantum algorithm can do, and the discretised adiabatic path, not the variational eigensolver, attains the optimal iteration complexity (\Chap~\chref{C.VQLS}).
+    \item On portfolios, the value lies in the model and in the estimates rather than in the exact optimum; the stochastic processes behind them call for algorithms that are not variational, and need fault tolerance (\Chap~\chref{C.Portfolio}).
 \end{itemize}
-\ona{Whether any of this yields a \emph{quantum advantage} in optimization is open (\Chaps~\chref{C.EQA}--\chref{C.Inapprox}); in chemistry, the variational state's job is to supply overlap for algorithms with guarantees (\Chaps~\chref{C.VQE}, \chref{C.VQLS}). What is not open is that ignoring the classical state of the art is the surest way not to get one.}
+\ona{Whether any of this yields a \emph{quantum advantage} in optimization is open (\Chaps~\chref{C.EQA}--\chref{C.Inapprox}); in chemistry, the variational state serves to supply the overlap for algorithms with guarantees (\Chap~\chref{C.VQE}). What is not open is that ignoring the classical state of the art is the surest way not to get one.}
 \end{frame}
-
 
 \begin{frame}[allowframebreaks]\ft{References}
 \biblio
 \end{frame}
 
 \end{document}
+

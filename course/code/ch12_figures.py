@@ -102,6 +102,29 @@ print(f"  <b|x> = {S.b @ S.x:.4f}, so that D(b, x) = {np.sqrt(1 - (S.b @ S.x)**2
 L_terms = n0 + (n0 - 1) + 1
 print(f"  A has L = {L_terms} unitary terms: <phi|phi> needs {L_terms * (L_terms + 1) // 2} Hadamard tests (the real parts of "
       f"<psi|A_l A_l'|psi>, l <= l'), and the local cost {L_terms * (L_terms + 1) // 2} for each of the n = {n0} projectors")
+print(f"  ||x|| = {np.linalg.norm(np.linalg.solve(S.Amat, S.b)):.4f}; the block encoding by a linear combination of unitaries has "
+      f"alpha = {(n0 + 0.1 * (n0 - 1) + S.eta) / S.zeta:.4f}")
+
+def curvatures(Am, b):
+    """C_G(cos t |x> + sin t |v>) = ||x||^2 ||Q_b A v||^2 t^2 + O(t^3) for v orthogonal to |x>: the range of the coefficient
+    over v, from the nonzero singular values of Q_b A restricted to the complement of |x>."""
+    xx = np.linalg.solve(Am, b); nx = np.linalg.norm(xx); xu = xx / nx
+    M = (np.eye(len(b)) - np.outer(b, b)) @ Am @ (np.eye(len(b)) - np.outer(xu, xu))
+    s = np.sort(np.linalg.svd(M, compute_uv=False))[1:]
+    return nx, s, nx**2 * s[0]**2, nx**2 * s[-1]**2
+
+Hd3 = np.kron(np.kron(*[np.array([[1, 1], [1, -1]]) / np.sqrt(2)] * 2), np.array([[1, 1], [1, -1]]) / np.sqrt(2))
+A2 = Hd3 @ np.diag(kap0 ** (-np.arange(8) / 7)) @ Hd3; b2 = np.eye(8)[0]
+for nm, Am, bb in (("the worked example", S.Amat, S.b), ("the second example", A2, b2)):
+    nx, s, c0, c1 = curvatures(Am, bb)
+    assert s[0] >= 1 / kap0 - 1e-12 and s[-1] <= 1 + 1e-12
+    print(f"  curvatures of C_G at |x>, {nm}: ||x|| = {nx:.4f}, the nonzero singular values of Q_b A on the complement of |x> "
+          f"from {s[0]:.4f} to {s[-1]:.4f}; the coefficients of t^2 from {c0:.4f} to {c1:.4f}, the ratio {c1 / c0:.1f} "
+          f"(at most kappa^2 = {kap0**2:.0f})")
+coef2 = [np.trace(np.kron(np.kron(*[np.array([[0, 1], [1, 0]]) if u else np.eye(2) for u in us[:2]]),
+                          np.array([[0, 1], [1, 0]]) if us[2] else np.eye(2)) @ A2) / 8 for us in np.ndindex(2, 2, 2)]
+print(f"  the second example as a combination of X-strings: the coefficients from {min(coef2):.4f} to {max(coef2):.4f}, "
+      f"summing to alpha = {sum(abs(c) for c in coef2):.4f}")
 # the bounds hold on random states
 g = np.random.default_rng(1201)
 for _ in range(2000):
